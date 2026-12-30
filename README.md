@@ -67,13 +67,13 @@ claude auth login                 # 처음 한 번만
 ## 어떻게 동작하나요
 
 ```mermaid
-flowchart LR
+flowchart TB
     B[브라우저] <--> W[web.py]
     W <--> C[Claude]
     C <-->|MCP| S[server.py]
     CC[Claude Code] <-->|MCP| S
-    S --> P[내 스펙과 지원 이력]
-    S --> J[공공·민간 채용공고]
+    S --> P[스펙, 지원 이력]
+    S --> J[실제 채용공고]
 ```
 
 추천은 두 단계로 합니다. 먼저 코드가 학력, 경력, 어학, 자격증, 기술을 비교해 후보를 고릅니다. 그다음 Claude가 공고 원문을 읽고 지원할 만한지 판단합니다. 카드의 마감일, 지역, 링크는 Claude가 쓰지 않고 공고 자료에서 그대로 가져옵니다.
