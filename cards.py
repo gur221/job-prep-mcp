@@ -22,7 +22,9 @@ TOOL = f"mcp__{SERVER}__show_card"
 
 class Requirement(BaseModel):
     need: str = Field(description="공고에 적힌 요건 하나를 짧게. 예: 프로그래밍 언어 하나 이상 능숙")
-    status: Literal["충족", "일부", "부족", "모름"] = Field(description="'모름'은 저장된 스펙이나 공고만으로는 알 수 없는 것")
+    status: Literal["충족", "일부", "부족", "모름"] = Field(description=(
+        "일부: 요건이 여러 가지인데 그중 몇 가지만 갖춤. 모름: 저장된 스펙이나 공고만으로는 알 수 없음. "
+        "'업무를 수행할 수 있다고 인정되는 자'처럼 기준이 적혀 있지 않은 요건도 모름"))
     mine: str | None = Field(default=None, description="내 상태를 짧게. 예: Python 보유, 토익 780점, 프로젝트 없음")
 
 

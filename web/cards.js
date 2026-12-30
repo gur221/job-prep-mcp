@@ -4,6 +4,7 @@
 import { el, link } from "./markdown.js";
 
 const STATUS = { 충족: ["met", "✓"], 일부: ["part", "△"], 모름: ["unknown", "?"], 부족: ["lack", "✕"] };
+const WORDS = { 충족: "충족", 일부: "일부 충족", 모름: "확인 필요", 부족: "부족" }; // 화면에 보여줄 말
 const ORDER = Object.keys(STATUS);
 const GROUPS = { "지금 지원해볼 만함": "met", "조금만 올리면 가능": "part", 하향지원: "safe", "확인이 더 필요함": "unknown", "아직 준비가 더 필요함": "lack" };
 
@@ -29,31 +30,31 @@ function due(job) {
   };
 }
 
+// "충족 2 · 확인 필요 1"처럼 나온 상태만 센다
+const summary = (items) => ORDER.map((s) => [WORDS[s], items.filter((i) => i.status === s).length]).filter(([, n]) => n).map(([word, n]) => `${word} ${n}`).join(" · ");
+
 // ---------- 요건 막대: 요건 하나가 한 칸 ----------
 function bar(name, items) {
   const sorted = [...items].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
   const node = box("bar", ...sorted.map((item) => {
     const cell = box(`cell ${STATUS[item.status][0]}`);
-    cell.title = `${item.status}: ${item.need}`;
+    cell.title = `${WORDS[item.status]}: ${item.need}`;
     return cell;
   }));
-  const parts = ORDER.map((s) => [s, items.filter((i) => i.status === s).length]).filter(([, n]) => n);
   node.setAttribute("role", "img");
-  node.setAttribute("aria-label", items.length ? `${name} ${items.length}개 중 ${parts.map(([s, n]) => `${s} ${n}개`).join(", ")}` : `${name} 정보 없음`);
+  node.setAttribute("aria-label", items.length ? `${name} ${items.length}개: ${summary(items)}` : `${name} 정보 없음`);
   return node;
 }
 
 function requirement({ need, status, mine }) {
   const [name, mark] = STATUS[status];
   const icon = box(`mark ${name}`, mark);
-  icon.setAttribute("role", "img");
-  icon.setAttribute("aria-label", status);
-  icon.title = status;
-  return el("li", icon, box("", need, mine && box("mine", mine)));
+  icon.setAttribute("aria-hidden", "true"); // 바로 옆에 같은 뜻의 글자가 있다
+  return el("li", icon, box("", need, box("mine", el("b", WORDS[status]), mine && ` · ${mine}`)));
 }
 
 function requirements(name, items, empty) {
-  const head = box("match-head", el("h5", name), el("b", items.length ? `${items.length}개 중 ${met(items)}개 충족` : ""));
+  const head = box("match-head", el("h5", name), el("b", summary(items)));
   if (!items.length) return box("match", head, box("mine", empty));
   return box("match", head, bar(name, items), el("ul", ...items.map(requirement)));
 }
@@ -135,7 +136,7 @@ export function drawCompare(entries) {
       el("td", box("value", count(card.preferred)), bar("우대 사항", card.preferred)),
       el("td", box("value", label), days !== null && days >= 0 ? time : ""));
   });
-  const legend = box("legend", ...ORDER.map((s) => box("", box(`mark ${STATUS[s][0]}`, STATUS[s][1]), s)));
+  const legend = box("legend", ...ORDER.map((s) => box("", box(`mark ${STATUS[s][0]}`, STATUS[s][1]), WORDS[s])));
   const table = el("table", el("thead", el("tr", ...["회사", "필수 충족", "우대 충족", "남은 날"].map((t) => el("th", t)))), el("tbody", ...rows));
   return box("compare", box("compare-head", el("h4", "한눈에 비교"), legend), table);
 }
