@@ -1,11 +1,11 @@
 """채용공고를 모아 data/jobs.db에 쌓고, 쌓아 둔 공고를 꺼내 준다.
 
-.venv/bin/python collect.py               지금 바로 모으기
-.venv/bin/python collect.py --schedule    매일 정해진 시각(HOURS)에 저절로 모으기 (맥 전용)
-.venv/bin/python collect.py --unschedule  저절로 모으기 끄기
+모아 달라고 할 때만 모은다. 채팅에서 말하거나(collect_jobs 도구), 화면의 '새로 모으기'를 누르거나, 아래처럼 실행한다.
+한 번도 모으지 않은 곳만 공고를 처음 볼 때 모은다. 새로 모으지 못하면 쌓아 둔 공고를 그대로 쓰고 언제 것인지 알려 준다.
 
-맥이 꺼져 있어서 정해진 시각을 놓쳤거나 저절로 모으기를 켜지 않았으면, 다음에 공고를 볼 때 먼저 모은다.
-새로 모으지 못하면 마지막으로 모은 공고로 답하고, 언제 모은 것인지 함께 알려 준다.
+.venv/bin/python collect.py               지금 모으기
+.venv/bin/python collect.py --schedule    매일 정해진 시각(HOURS)에 저절로 모으기 켜기 (맥 전용, 처음에는 꺼져 있음)
+.venv/bin/python collect.py --unschedule  저절로 모으기 끄기
 """
 
 from __future__ import annotations
@@ -17,17 +17,16 @@ import plistlib
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import jobs_api
 import private_jobs
 import store
-from jobs_api import JobsApiError, KeyProblem
+from jobs_api import JobsApiError
 
-HOURS = (8, 18)  # 공고를 모으는 시각. 고친 뒤에는 --schedule을 다시 실행한다
-RETRY = timedelta(minutes=10)  # 방금 실패한 곳은 이만큼 지난 뒤에 다시 해 본다. 멈춘 서버를 물어볼 때마다 기다리지 않게 한다
+HOURS = (8, 18)  # 저절로 모으기를 켰을 때 모으는 시각. 고친 뒤에는 --schedule을 다시 실행한다
 
 PUBLIC = "public"
 TARGETS = {PUBLIC: "공공기관", **private_jobs.COMPANIES}
@@ -38,12 +37,6 @@ LOG_FILE = store.DATA_DIR / "collect.log"
 
 
 # ---------- 모으기 ----------
-def last_slot(now: datetime) -> datetime:
-    """가장 최근에 지나간 수집 시각."""
-    slots = [datetime.combine(now.date() - timedelta(days=ago), time(hour)) for ago in (0, 1) for hour in HOURS]
-    return max(slot for slot in slots if slot <= now)
-
-
 def fetch(target: str) -> list[tuple[str, str, str, dict]] | JobsApiError:
     """한 곳에서 지금 뽑는 공고 전부를 (id, 회사, 제목, 원본)으로."""
     try:
@@ -57,70 +50,75 @@ def fetch(target: str) -> list[tuple[str, str, str, dict]] | JobsApiError:
         return JobsApiError(f"공고의 모양이 바뀌어서 읽지 못했어요 ({type(e).__name__}).")
 
 
-def to_collect(runs: dict, force: bool) -> tuple[list[str], dict[str, str]]:
-    """(지금 모을 곳, 방금 실패해서 이번에는 건너뛸 곳과 까닭)"""
-    now = datetime.now()
-    todo, skip = [], {}
-    for target in TARGETS:
-        run = runs.get(target)
-        if not force and run and run["ok"] and datetime.fromisoformat(run["ok"]) >= last_slot(now):
-            continue
-        if not force and run and run["error"] and now - datetime.fromisoformat(run["tried"]) < RETRY:
-            skip[target] = run["error"]
-        else:
-            todo.append(target)
-    return todo, skip
+def gather(everything: bool) -> None:
+    """공고를 모아 쌓는다. everything이 False면 한 번도 모으지 못한 곳만 모은다."""
+    def todo() -> list[str]:
+        runs = store.last_runs(db)
+        return [t for t in TARGETS if everything or t not in runs or not runs[t]["ok"]]
 
-
-def refresh(force: bool = False) -> dict[str, str]:
-    """정해진 시각이 지났는데 아직 모으지 않은 곳만 모은다. 모으지 못한 곳과 까닭을 돌려준다."""
     with store.connect() as db:
-        todo, failed = to_collect(store.last_runs(db), force)
-        if not todo:
-            return failed
-        with store.writing(db):  # 다른 프로그램이 모으는 중이면 끝날 때까지 기다리고, 그사이 모아졌으면 다시 모으지 않는다
-            todo, failed = to_collect(store.last_runs(db), force)
-            at = datetime.now().isoformat()
+        if not todo():
+            return
+        with store.writing(db):  # 다른 프로그램이 모으는 중이면 끝날 때까지 기다렸다가, 그사이 모아졌는지 다시 본다
+            targets, at = todo(), datetime.now().isoformat()
             with ThreadPoolExecutor(len(TARGETS)) as pool:
-                results = dict(zip(todo, pool.map(fetch, todo)))
+                results = dict(zip(targets, pool.map(fetch, targets)))
             for target, found in results.items():
-                if not isinstance(found, JobsApiError):
-                    store.save(db, target, found, at)
-                    continue
-                failed[target] = str(found)
-                if not isinstance(found, KeyProblem):  # 인증키는 고치자마자 다시 해 볼 수 있게 실패로 적지 않는다
+                if isinstance(found, JobsApiError):
                     store.save_failure(db, target, str(found), at)
-    return failed
+                else:
+                    store.save(db, target, found, at)
+
+
+def collect_now() -> dict[str, Any]:
+    """지금 전부 새로 모으고, 얼마나 바뀌었는지 돌려준다."""
+    gather(everything=True)
+    with store.connect() as db:
+        runs = store.last_runs(db)
+        at = max(run["tried"] for run in runs.values())
+        counts = db.execute("SELECT SUM(total) AS total, SUM(added) AS added, SUM(closed) AS closed FROM runs WHERE at = ?", (at,)).fetchone()
+    if not any(run["ok"] == at for run in runs.values()):
+        kept = "전에 모은 공고를 그대로 쓸게요. " if any(run["ok"] for run in runs.values()) else ""
+        raise JobsApiError(f"공고를 새로 모으지 못했어요. {kept}까닭: {runs[PUBLIC]['error']}")
+    return {**{key: counts[key] or 0 for key in counts.keys()}, **about(runs, list(TARGETS))}
 
 
 # ---------- 꺼내기 ----------
+def about(runs: dict, targets: list[str]) -> dict[str, Any]:
+    """이 자료를 언제 모았는지. 마지막에 모으지 못한 곳이 있으면 그것도."""
+    done = {t: datetime.fromisoformat(runs[t]["ok"]) for t in targets if t in runs and runs[t]["ok"]}
+    result: dict[str, Any] = {"collected_at": f"{max(done.values()):%Y-%m-%d %H:%M}"} if done else {}
+    if days := (date.today() - max(done.values()).date()).days if done else 0:
+        result["days_old"] = days
+    if missed := {TARGETS[t]: f"{done[t]:%m월 %d일 %H:%M}에 모은 자료 ({runs[t]['error']})" if t in done else f"자료 없음 ({runs[t]['error']})"
+                  for t in targets if t in runs and runs[t]["error"]}:
+        result["not_updated"] = missed
+    return result
+
+
 def load(source: str | None = None) -> tuple[list[dict], list[dict], dict[str, Any]]:
     """(공공 공고를 API가 준 모양 그대로, 정리한 민간 공고, 언제 모은 것인지). source는 '공공'이나 '민간', 비우면 둘 다."""
-    failed = refresh()
+    gather(everything=False)
     targets = [t for t in TARGETS if source is None or (t == PUBLIC) == (source == "공공")]
     today = f"{date.today():%Y%m%d}"
     public, private = [], []
     with store.connect() as db:
-        done = {t: datetime.fromisoformat(run["ok"]) for t, run in store.last_runs(db).items() if run["ok"] and t in targets}
+        runs = store.last_runs(db)
         for target, raw, seen in store.open_jobs(db, targets):
             if target != PUBLIC:
                 private.append(private_jobs.clean(target, raw, seen.date()))
             elif (raw.get("pbancEndYmd") or today) >= today:  # 모은 뒤에 마감일이 지난 공고는 뺀다
                 public.append(raw)
+    if not any(runs[t]["ok"] for t in targets):
+        raise JobsApiError(runs[targets[0]]["error"])
     public.sort(key=lambda raw: int(raw["recrutPblntSn"]), reverse=True)  # 둘 다 최근에 올라온 것부터
     private.sort(key=lambda job: job["posted"] or "", reverse=True)
-    if not done:
-        raise JobsApiError(next((failed[t] for t in targets if t in failed), "아직 모은 공고가 없어요."))
-    about: dict[str, Any] = {"collected_at": f"{max(done.values()):%Y-%m-%d %H:%M}"}
-    if missed := {TARGETS[t]: f"{done[t]:%m월 %d일 %H:%M}에 모은 자료 ({failed[t]})" if t in done else f"자료 없음 ({failed[t]})"
-                  for t in targets if t in failed}:
-        about["not_updated"] = missed
-    return public, private, about
+    return public, private, about(runs, targets)
 
 
 def saved(job_id: str) -> tuple[dict, str | None] | None:
     """쌓아 둔 공고 하나(공공은 API가 준 모양, 민간은 정리한 모양)와 마감된 것을 안 때. 마감된 공고도 찾는다."""
-    refresh()
+    gather(everything=False)
     with store.connect() as db:
         row = store.one_job(db, job_id)
     if not row:
@@ -177,21 +175,18 @@ def unschedule() -> str:
     if not PLIST.exists():
         return "등록된 것이 없어요."
     PLIST.unlink()
-    return "저절로 모으기를 껐어요. 이제는 공고를 볼 때 모아요."
+    return "저절로 모으기를 껐어요. 이제는 모아 달라고 할 때만 모아요."
 
 
-def report(failed: dict[str, str]) -> str:
-    with store.connect() as db:
-        at = max(run["tried"] for run in store.last_runs(db).values()) if store.last_runs(db) else None
-        total, added, closed = db.execute("SELECT SUM(total), SUM(added), SUM(closed) FROM runs WHERE at = ? AND error IS NULL", (at,)).fetchone()
-    lines = [f"{datetime.now():%Y-%m-%d %H:%M} 공고 {total or 0}개 (새 공고 {added or 0}개, 마감 {closed or 0}개)"]
-    return "\n".join(lines + [f"  모으지 못함 - {TARGETS[target]}: {why}" for target, why in failed.items()])
+def report(result: dict[str, Any]) -> str:
+    lines = [f"{result['collected_at']} 공고 {result['total']}개 (새 공고 {result['added']}개, 마감 {result['closed']}개)"]
+    return "\n".join(lines + [f"  모으지 못함 - {name}: {why}" for name, why in result.get("not_updated", {}).items()])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="채용공고를 모아 data/jobs.db에 쌓는다.")
     choice = parser.add_mutually_exclusive_group()
-    choice.add_argument("--schedule", action="store_true", help=f"매일 {', '.join(f'{h}시' for h in HOURS)}에 저절로 모으기 (맥 전용)")
+    choice.add_argument("--schedule", action="store_true", help=f"매일 {', '.join(f'{h}시' for h in HOURS)}에 저절로 모으기 켜기 (맥 전용)")
     choice.add_argument("--unschedule", action="store_true", help="저절로 모으기 끄기")
     args = parser.parse_args()
     if args.schedule:
@@ -200,6 +195,6 @@ if __name__ == "__main__":
         print(unschedule())
     else:
         try:
-            print(report(refresh(force=True)))
+            print(report(collect_now()))
         except JobsApiError as e:
             sys.exit(str(e))

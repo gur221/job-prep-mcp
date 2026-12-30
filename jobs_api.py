@@ -64,10 +64,6 @@ class JobsApiError(Exception):
     """사용자에게 그대로 보여줘도 되는 오류. 인증키는 절대 담지 않는다."""
 
 
-class KeyProblem(JobsApiError):
-    """인증키가 없거나 틀렸다."""
-
-
 def read_env(name: str) -> str:
     """환경 변수에서, 없으면 .env 파일에서 값을 읽는다."""
     value = os.environ.get(name, "")
@@ -82,7 +78,7 @@ def read_env(name: str) -> str:
 def load_key() -> str:
     key = read_env(KEY_NAME)
     if not key:
-        raise KeyProblem(f".env 파일의 {KEY_NAME}= 뒤에 공공데이터포털 인증키를 넣어 주세요. 키를 채팅에 붙여 넣지는 마세요.")
+        raise JobsApiError(f".env 파일의 {KEY_NAME}= 뒤에 공공데이터포털 인증키를 넣어 주세요. 키를 채팅에 붙여 넣지는 마세요.")
     return unquote(key)  # 'Encoding' 키를 넣어도 두 번 인코딩되지 않게 원래 모양으로 되돌린다
 
 
@@ -103,7 +99,7 @@ def call(path: str, params: dict) -> dict:
     if header:
         message = header.get("returnAuthMsg") or header.get("errMsg")
         hint = " 키를 방금 받았다면 등록될 때까지 기다렸다가 다시 시도해 주세요." if header.get("returnReasonCode") == "30" else ""
-        raise KeyProblem(f"인증키 오류: {message}.{hint}")
+        raise JobsApiError(f"인증키 오류: {message}.{hint}")
     if str(body.get("resultCode")) not in ("200", "0", "00"):
         raise JobsApiError(f"채용정보 조회 실패: {body.get('resultMsg')} (코드 {body.get('resultCode')}, HTTP {response.status_code})")
     return body

@@ -18,7 +18,6 @@ import json
 import logging
 import os
 import sys
-import threading
 from collections.abc import AsyncIterator
 from datetime import date, datetime
 from pathlib import Path
@@ -58,7 +57,7 @@ SYSTEM = """사용자 한 명의 취업 준비를 돕는 도우미입니다. 사
 
 회사나 공고를 추천, 비교, 소개할 때는 표나 긴 목록 대신 show_card로 회사 카드를 그리세요.
 - 먼저 공고 원문을 읽으세요. 잘린 글이면 전체를 본 다음에 그립니다. 카드는 중요한 순서로 많아야 다섯 장입니다.
-- 공고를 언제 모았는지는 화면 위에 나오니 적지 마세요. not_updated가 있을 때만 어디 자료가 언제 것인지 알려 주세요.
+- 공고를 언제 모았는지는 화면 위에 나오니 적지 마세요. days_old나 not_updated가 있을 때만 어디 자료가 언제 것인지 알려 주세요. days_old가 있으면 화면 위 '새로 모으기'를 누르면 새로 모을 수 있다고 덧붙이세요.
 - 카드에 나온 마감일, 링크, 요건, 추천하는 까닭을 글이나 표로 되풀이하지 마세요. 그룹 이름도 카드에 나오니 그룹마다 제목을 달지 않습니다.
 - 글은 카드 앞에 결론 한 문장, 뒤에 맞는 공고가 없는 그룹과 다음에 할 일 두세 문장이면 충분합니다.
 - id가 없어서 카드로 그릴 수 없는 공고를 글로 소개할 때는 마감일과 원문 링크를 함께 적으세요.
@@ -106,8 +105,6 @@ async def lifespan(app: Starlette) -> AsyncIterator[None]:
     app.state.titles = {f"mcp__{SERVER}__{t.name}": t.title or t.name for t in tools}
     app.state.chat = Chat.load()
     app.state.busy = anyio.Lock()
-    # 맥이 꺼져 있어서 모을 시각을 놓쳤으면 지금 모은다. 기다리지 않고 화면부터 연다
-    threading.Thread(target=collect_quietly, daemon=True).start()
     print(f"\n  취업준비 도우미가 켜졌어요 (도구 {len(tools)}개): http://127.0.0.1:{PORT}\n  끄려면 Ctrl+C를 누르세요.\n", flush=True)
     yield
 
@@ -138,13 +135,6 @@ def profile_progress() -> dict[str, int] | None:
         return interview.progress(server.load(server.PROFILE_FILE, {}))
     except server.ToolError:
         return None
-
-
-def collect_quietly() -> None:
-    try:
-        collect.refresh()
-    except JobsApiError as e:
-        log.warning("%s", e)
 
 
 def status() -> dict[str, Any]:
@@ -301,6 +291,14 @@ async def new_api(request: Request) -> Response:
     return JSONResponse({"ok": True})
 
 
+async def collect_api(request: Request) -> Response:
+    """'새로 모으기' 버튼. Claude를 거치지 않아서 한도를 쓰지 않는다."""
+    try:
+        return JSONResponse({**await anyio.to_thread.run_sync(collect.collect_now), **status()})
+    except JobsApiError as e:
+        return JSONResponse({"error": str(e), **status()}, status_code=502)
+
+
 async def index(request: Request) -> Response:
     return FileResponse(HERE / "web" / "index.html")
 
@@ -342,6 +340,7 @@ app = Starlette(
         Route("/api/chat", chat_api, methods=["POST"]),
         Route("/api/history", history_api),
         Route("/api/new", new_api, methods=["POST"]),
+        Route("/api/collect", collect_api, methods=["POST"]),
         Mount("/static", StaticFiles(directory=HERE / "web")),
     ],
 )

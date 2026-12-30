@@ -30,8 +30,9 @@ header, #log > *, form { width: 100%; max-width: 780px; margin-inline: auto; pad
 
 header { display: flex; align-items: center; justify-content: space-between; padding-block: 14px; }
 h1 { margin: 0; font-size: 17px; }
-h1, #new, #collected { white-space: nowrap; }
-#collected { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+h1, #new, #collected button { white-space: nowrap; }
+#collected { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+#collected button { padding: 0; border: 0; background: none; color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 button {
   font: inherit;

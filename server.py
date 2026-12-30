@@ -41,6 +41,7 @@ Stage = Literal["지원완료", "서류합격", "면접진행", "최종합격", 
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 READ_WEB = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+COLLECT = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 
 mcp = MCPServer(
@@ -55,7 +56,8 @@ mcp = MCPServer(
         "회사를 추천해 달라고 하면 recommend_companies, 목표 회사에 뭐가 부족한지 물으면 analyze_gap을 쓰세요. "
         "공고를 조건으로 찾을 때 공공기관은 search_real_jobs, 민간기업은 search_private_jobs를 쓰고, "
         "어느 쪽인지 말하지 않으면 둘 다 찾아서 나눠 보여주세요. "
-        "모든 회사와 공고는 하루 두 번 모아 두는 실제 자료이고, collected_at이 모은 때입니다. "
+        "모든 회사와 공고는 실제 자료를 모아 둔 것이고, collected_at이 모은 때입니다. 공고는 사용자가 새로 모아 달라고 할 때만 collect_jobs로 모으세요. "
+        "days_old가 있으면 그만큼 날이 지난 자료이니, 가진 자료로 먼저 답한 다음 새로 모을지 물어보세요. "
         "not_updated가 있으면 그곳은 새로 모으지 못한 것이니, 언제 자료인지 사용자에게 알려주세요. "
         "자료에 없는 회사의 요구 스펙, 합격자 스펙, 합격 가능성을 지어내지 마세요."
     ),
@@ -254,6 +256,20 @@ def list_applications(
     counts = {s: n for s in m.STAGES if (n := sum(a["stage"] == s for a in applications))}
     shown = [a for a in applications if stage is None or a["stage"] == stage]
     return {"total": len(applications), "by_stage": counts, "applications": shown}
+
+
+# ---------- 공고 모으기 ----------
+@mcp.tool(title="공고 새로 모으기", annotations=COLLECT)
+def collect_jobs() -> dict[str, Any]:
+    """공공기관과 민간기업의 공고를 지금 전부 새로 모은다. 몇 초 걸린다.
+
+    사용자가 새로 모으거나 최신으로 바꿔 달라고 할 때만 부른다. 추천이나 검색 전에 스스로 부르지 않는다.
+    total은 지금 열려 있는 공고, added는 처음 본 공고, closed는 이번에 사라진 공고의 수다.
+    """
+    try:
+        return collect.collect_now()
+    except jobs_api.JobsApiError as e:
+        raise ToolError(str(e))
 
 
 # ---------- 추천과 분석 ----------

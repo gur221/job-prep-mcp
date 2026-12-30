@@ -174,11 +174,14 @@ function showProgress(progress) {
 
 // 공고를 언제 모았는지. 서버가 준 때는 이 컴퓨터의 시각이다
 function showCollected(at) {
-  $("collected").hidden = !at;
-  if (!at) return;
+  const label = $("collected").querySelector("span");
+  if (!at) {
+    label.textContent = "아직 모은 공고가 없어요";
+    return;
+  }
   const time = new Date(at), midnight = new Date().setHours(0, 0, 0, 0);
   const day = time >= midnight ? "오늘" : time >= midnight - 86400000 ? "어제" : `${time.getMonth() + 1}월 ${time.getDate()}일`;
-  $("collected").textContent = `공고 ${day} ${time.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} 기준`;
+  label.textContent = `공고 ${day} ${time.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} 기준`;
 }
 
 function showStatus({ progress, collected_at }) {
@@ -272,6 +275,20 @@ $("examples").addEventListener("click", (e) => {
   if (e.target.matches("button")) ask(e.target.textContent);
 });
 $("start").querySelector("button").addEventListener("click", () => ask("내 스펙을 채울게. 하나씩 물어봐줘."));
+
+$("collected").querySelector("button").addEventListener("click", async ({ target: button }) => {
+  const label = $("collected").querySelector("span");
+  button.disabled = true;
+  label.textContent = "공고를 모으는 중…";
+  const result = await post("/api/collect", {}).then((r) => r.json()).catch(() => ({ error: "웹 서버에 연결하지 못했어요." }));
+  button.disabled = false;
+  if (result.error) {
+    label.textContent = result.error;
+    return;
+  }
+  showStatus(result);
+  label.textContent += ` · 새 공고 ${result.added}개`;
+});
 
 $("new").addEventListener("click", async () => {
   const response = await post("/api/new", {}).catch(() => null);
