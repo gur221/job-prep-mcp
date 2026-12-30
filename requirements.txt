@@ -1,5 +1,5 @@
 mcp>=2.4,<3
 httpx2>=2.18,<3
-anthropic[mcp]>=2.25,<3
+claude-agent-sdk>=0.2.205,<0.3
 starlette>=1.11,<2
 uvicorn>=0.58,<1

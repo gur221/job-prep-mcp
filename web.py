@@ -2,8 +2,11 @@
 
 실행: .venv/bin/python web.py  ->  http://127.0.0.1:8000
 
-브라우저가 이 서버에 말을 보내면 Claude API에 전달하고, Claude가 도구를 쓰겠다고 하면
+브라우저가 이 서버에 말을 보내면 Claude Agent SDK가 Claude에게 전달하고, Claude가 도구를 쓰겠다고 하면
 server.py(MCP 서버)를 불러 결과를 돌려준다. 도구를 server.py에 추가하면 여기서도 바로 쓸 수 있다.
+
+API 키 대신 이 컴퓨터의 Claude Code 로그인을 쓰고, 사용량도 그 계정 한도에서 빠진다.
+그래서 혼자 쓰는 용도로만 써야 한다. 다른 사람에게 열어 주려면 API 키로 바꿔야 한다.
 """
 
 from __future__ import annotations
@@ -13,18 +16,18 @@ import json
 import logging
 import os
 import sys
-from collections import Counter
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import anthropic
 import anyio
 import uvicorn
-from anthropic.lib.tools.mcp import async_mcp_tool
-from mcp import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
+from claude_agent_sdk import (
+    AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, RateLimitEvent, RateLimitInfo, ResultMessage,
+    SystemMessage, ToolResultBlock, UserMessage,
+)
+from claude_agent_sdk.types import StreamEvent
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -33,161 +36,151 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from jobs_api import read_env
+import server
 
 HERE = Path(__file__).parent
 PORT = int(os.environ.get("PORT", 8000))
-MODEL = "claude-opus-5-6"
-MAX_STEPS = 15  # 질문 하나에 Claude를 부르는 최대 횟수. 요금이 끝없이 나오지 않게 막는다
-PRICES = {"input": 4.0, "cache_write": 5.0, "cache_read": 0.2, "output": 20.0}  # 100만 토큰당 달러
-BETAS = [
-    "server-side-fallback-2026-07-01",  # 안전 필터가 잘못 막으면 다른 모델이 이어서 답한다
-    "thinking-display-updates-2026-08-18",  # 도구를 쓰는 중간에 하는 말도 보여준다
-]
+MODEL = "claude-opus-5-6"  # 한도를 아끼려면 "claude-sonnet-5-6"으로 바꾼다
+MAX_STEPS = 15  # 질문 하나에 Claude를 부르는 최대 횟수. 한도를 한꺼번에 다 쓰지 않게 막는다
+SERVER = "job-prep"
 SYSTEM = """사용자 한 명의 취업 준비를 돕는 도우미입니다. 사용자는 자기 컴퓨터의 채팅 화면에서 혼자 씁니다. 오늘은 {today}입니다.
 
 한국어로 답하세요. 결론을 먼저 말하고, 필요한 만큼만 씁니다. 화면은 제목, 목록, 표, 굵은 글씨, 링크를 보여줄 수 있습니다.
-공고를 소개할 때는 마감일과 원문 링크를 함께 적으세요.
-
-{instructions}"""
+공고를 소개할 때는 마감일과 원문 링크를 함께 적으세요."""
 
 log = logging.getLogger("web")
+logging.getLogger("claude_agent_sdk").setLevel(logging.WARNING)
 
 
 class Chat:
-    """대화 하나. messages는 Claude에게 보내는 기록이고, turns는 화면에 다시 그릴 기록이다.
+    """대화 하나. Claude가 기억하는 내용은 session_id로 이어 가고, turns는 화면에 다시 그릴 기록이다."""
 
-    Claude에게 보낸 기록은 중간을 고치면 안 되므로 뒤에 붙이기만 한다. system도 대화가 끝날 때까지 그대로 둔다.
-    """
-
-    def __init__(self, instructions: str) -> None:
-        self.system = SYSTEM.format(today=date.today().isoformat(), instructions=instructions)
-        self.messages: list[dict] = []
+    def __init__(self) -> None:
+        self.system = SYSTEM.format(today=date.today().isoformat())
+        self.session_id: str | None = None
         self.turns: list[dict] = []
 
 
-# ---------- MCP 서버 연결 ----------
 @contextlib.asynccontextmanager
 async def lifespan(app: Starlette) -> AsyncIterator[None]:
-    """웹 서버가 켜져 있는 동안 server.py를 함께 띄워 둔다."""
-    data_dir = os.environ.get("JOB_PREP_DATA_DIR")
-    params = StdioServerParameters(
-        command=sys.executable, args=[str(HERE / "server.py")], cwd=HERE,
-        env={"JOB_PREP_DATA_DIR": data_dir} if data_dir else None,
-    )
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-        hello = await session.initialize()
-        tools = (await session.list_tools()).tools
-        app.state.instructions = hello.instructions or ""
-        app.state.tools = [async_mcp_tool(t, session) for t in tools]
-        app.state.titles = {t.name: t.title or t.name for t in tools}
-        app.state.chat = Chat(app.state.instructions)
-        app.state.busy = anyio.Lock()
-        print(f"\n  취업준비 도우미가 켜졌어요 (도구 {len(tools)}개): http://127.0.0.1:{PORT}\n  끄려면 Ctrl+C를 누르세요.\n", flush=True)
-        yield
+    tools = await server.mcp.list_tools()
+    app.state.titles = {f"mcp__{SERVER}__{t.name}": t.title or t.name for t in tools}
+    app.state.chat = Chat()
+    app.state.busy = anyio.Lock()
+    print(f"\n  취업준비 도우미가 켜졌어요 (도구 {len(tools)}개): http://127.0.0.1:{PORT}\n  끄려면 Ctrl+C를 누르세요.\n", flush=True)
+    yield
 
 
 # ---------- Claude와 대화 ----------
-def explain(error: Exception) -> str:
-    """API 오류를 사용자가 무엇을 하면 되는지 알 수 있는 말로 바꾼다."""
-    match error:
-        case anthropic.AuthenticationError():
-            return "Claude API 키가 맞지 않아요. .env 파일의 ANTHROPIC_API_KEY를 확인해 주세요."
-        case anthropic.PermissionDeniedError():
-            return "이 API 키로는 쓸 수 없는 기능이에요. Claude Console에서 키 권한을 확인해 주세요."
-        case anthropic.RateLimitError():
-            return "요청이 잠깐 몰렸어요. 조금 뒤에 다시 보내 주세요."
-        case anthropic.APIStatusError() if "credit balance" in error.message:
-            return "Claude API 크레딧이 부족해요. Claude Console의 결제 메뉴에서 충전해 주세요."
-        case anthropic.APIStatusError():
-            return f"Claude API 오류예요 ({error.type or error.status_code}): {error.message}"
-        case anthropic.APIConnectionError():
-            return "Claude API에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
-    if isinstance(error, TypeError) and "authentication" in str(error):  # 키가 하나도 없을 때 SDK가 내는 오류
-        return "Claude API 키가 아직 없어요. .env 파일의 ANTHROPIC_API_KEY= 뒤에 키를 넣고 저장한 다음 다시 보내 주세요."
-    log.error("답변 중 오류", exc_info=error)
-    return "예상하지 못한 오류가 났어요. 웹 서버를 켠 터미널에서 자세한 내용을 볼 수 있어요."
+def options_for(chat: Chat) -> ClaudeAgentOptions:
+    data_dir = os.environ.get("JOB_PREP_DATA_DIR")
+    return ClaudeAgentOptions(
+        model=MODEL, effort="medium", system_prompt=chat.system, max_turns=MAX_STEPS,
+        include_partial_messages=True,  # 답을 다 쓸 때까지 기다리지 않고 글자가 나오는 대로 받는다
+        verbatim_prompts=True,  # "/"나 "@"로 시작하는 말도 명령이 아니라 그냥 글로 전달한다
+        # Claude가 쓸 수 있는 것은 우리 MCP 서버뿐이다. 파일 읽기, 명령 실행, 다른 연결 앱은 모두 뺀다
+        tools=[], allowed_tools=[f"mcp__{SERVER}"], permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
+        mcp_servers={SERVER: {
+            "command": sys.executable, "args": [str(HERE / "server.py")],
+            "env": {"JOB_PREP_DATA_DIR": data_dir} if data_dir else {},
+        }},
+        # 지난 대화를 복사해서 이어 간다. 답이 도중에 끊겨도 원래 대화는 그대로 남는다
+        resume=chat.session_id, fork_session=chat.session_id is not None,
+        cwd=HERE / "web",  # 대화 기록이 이 프로젝트의 Claude Code 대화 목록에 섞이지 않게 한다
+        env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_MAX_RETRIES": "3"},
+    )
 
 
-def cost_of(usage: Counter) -> float:
-    return sum(usage[kind] * price for kind, price in PRICES.items()) / 1_000_000
+def explain(kind: str | None, detail: str | None, limit: RateLimitInfo | None) -> str:
+    """Claude가 답하지 못한 까닭을 사용자가 무엇을 하면 되는지 알 수 있는 말로 바꾼다."""
+    if limit and limit.status == "rejected":
+        when = f"{datetime.fromtimestamp(limit.resets_at):%m월 %d일 %H:%M}에 다시 쓸 수 있어요." if limit.resets_at else "나중에 다시 보내 주세요."
+        return f"Claude 계정의 사용 한도를 다 썼어요. {when}"
+    match kind:
+        case "authentication_failed":
+            return "Claude 로그인이 필요해요. 터미널에서 claude auth login을 실행해 로그인한 다음 다시 보내 주세요."
+        case "oauth_org_not_allowed":
+            return "이 계정으로는 웹 채팅을 쓸 수 없게 설정돼 있어요. 계정을 준 곳에 문의해 주세요."
+        case "rate_limit" | "overloaded" | "server_error":
+            return "Claude가 지금 바빠요. 조금 뒤에 다시 보내 주세요."
+    return f"Claude가 답하지 못했어요: {detail or kind or '까닭을 알 수 없어요.'}"
 
 
 async def answer(state: Any, text: str) -> AsyncIterator[dict]:
     """질문 하나에 답하면서 화면에 보낼 일을 차례로 내보낸다.
 
-    답이 끝까지 나왔을 때만 대화 기록에 남긴다. 도중에 멈추거나 오류가 나면 그 질문은 없던 일이 된다.
+    답이 끝까지 나왔을 때만 대화에 남긴다. 도중에 멈추거나 오류가 나면 그 질문은 없던 일이 된다.
     """
     chat: Chat = state.chat
-    turn: list[dict] = [{"role": "user", "content": text}]
     parts: list[dict] = []
-    usage: Counter = Counter()
+    failed: str | None = None
+    limit: RateLimitInfo | None = None
+    result: ResultMessage | None = None
 
-    def add_text(kind: str, piece: str) -> dict:
-        if not parts or parts[-1]["type"] != kind:
-            parts.append({"type": kind, "text": ""})
+    def add_text(piece: str) -> dict:
+        if not parts or parts[-1]["type"] != "text":
+            parts.append({"type": "text", "text": ""})
         parts[-1]["text"] += piece
-        return {"type": kind, "text": piece}
+        return {"type": "text", "text": piece}
 
-    async with anthropic.AsyncAnthropic(api_key=read_env("ANTHROPIC_API_KEY") or None) as client:
-        runner = client.beta.messages.tool_runner(
-            model=MODEL, max_tokens=64000, system=chat.system, messages=[*chat.messages, *turn],
-            tools=state.tools, stream=True, thread=False, max_iterations=MAX_STEPS,
-            thinking={"type": "adaptive", "display": "updates"}, output_config={"effort": "medium"},
-            cache_control={"type": "ephemeral"}, fallbacks="default", betas=BETAS,
-        )
+    async with ClaudeSDKClient(options_for(chat)) as client:
         try:
-            async for stream in runner:
-                async for event in stream:
-                    if event.type == "text":
-                        yield add_text("text", event.text)
-                    elif event.type == "thinking" and event.thinking:
-                        yield add_text("progress", event.thinking)
-                    elif event.type == "content_block_start" and event.content_block.type == "tool_use":
-                        block = event.content_block
-                        tool = {"type": "tool", "id": block.id, "title": state.titles.get(block.name, block.name), "status": "running"}
-                        parts.append(tool)
-                        yield dict(tool)
-
-                message = await stream.get_final_message()
-                turn.append({"role": "assistant", "content": message.content})
-                usage.update({
-                    "input": message.usage.input_tokens, "output": message.usage.output_tokens,
-                    "cache_write": message.usage.cache_creation_input_tokens or 0,
-                    "cache_read": message.usage.cache_read_input_tokens or 0,
-                })
-                if message.stop_reason != "tool_use":
-                    continue
-                results = await runner.generate_tool_call_response()  # 여기서 MCP 도구가 실행된다
-                if results is None:
-                    continue
-                turn.append(results)
-                for result in results["content"]:
-                    status = "error" if result.get("is_error") else "done"
-                    for part in parts:
-                        if part.get("id") == result["tool_use_id"]:
-                            part["status"] = status
-                    yield {"type": "tool_done", "id": result["tool_use_id"], "status": status}
+            await client.query(text)
+            async for message in client.receive_response():
+                match message:
+                    case SystemMessage(subtype="init", data={"mcp_servers": [{"status": "failed"}]}):
+                        yield {"type": "error", "text": "MCP 서버를 켜지 못했어요. 터미널에서 .venv/bin/python server.py를 실행해 오류를 확인해 주세요."}
+                        return
+                    case StreamEvent(event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}):
+                        yield add_text(piece)
+                    case StreamEvent(event={"type": "content_block_start", "content_block": {"type": "tool_use", "id": tool_id, "name": name}}):
+                        parts.append({"type": "tool", "id": tool_id, "title": state.titles.get(name, name), "status": "running"})
+                        yield dict(parts[-1])
+                    case UserMessage(content=[*blocks]):
+                        for block in blocks:
+                            if not isinstance(block, ToolResultBlock):
+                                continue
+                            status = "error" if block.is_error else "done"
+                            for part in parts:
+                                if part.get("id") == block.tool_use_id:
+                                    part["status"] = status
+                            yield {"type": "tool_done", "id": block.tool_use_id, "status": status}
+                    case AssistantMessage(error=str(kind)):
+                        failed = kind
+                    case RateLimitEvent(rate_limit_info=info):
+                        limit = info
+                    case ResultMessage():
+                        result = message
         finally:
-            with anyio.CancelScope(shield=True):  # 사용자가 멈춰도 연결은 제대로 닫는다
-                await runner.close()
+            if not result:  # 사용자가 멈췄다. Claude에게도 알려야 답을 끝까지 쓰지 않고 바로 멈춘다
+                with anyio.move_on_after(3, shield=True), contextlib.suppress(Exception):
+                    await client.interrupt()
 
-    cut_tool = message.stop_reason == "max_tokens" and any(b.type == "tool_use" for b in message.content)
-    if message.stop_reason == "refusal" or cut_tool:
+    if result and result.subtype == "error_max_turns":
+        yield add_text(f"\n\n(도구를 {MAX_STEPS}번 넘게 써서 멈췄어요. '계속해줘'라고 보내면 이어서 할게요.)")
+    elif result and result.stop_reason == "refusal":
         yield {"type": "error", "text": "답을 끝내지 못했어요. 질문을 조금 바꿔서 다시 보내 주세요."}
         return
-    if message.stop_reason == "max_tokens":
-        yield add_text("text", "\n\n(답이 너무 길어서 여기서 잘렸어요.)")
-    if message.stop_reason == "tool_use":
-        yield add_text("text", f"\n\n(도구를 {MAX_STEPS}번 넘게 써서 멈췄어요. '계속해줘'라고 보내면 이어서 할게요.)")
+    elif not result or result.is_error:
+        yield {"type": "error", "text": explain(failed, result and result.result, limit)}
+        return
 
-    done = {"cost": round(cost_of(usage), 4), "tokens": sum(usage.values())}
-    chat.messages.extend(turn)
-    chat.turns.append({"user": text, "parts": parts, **done})
-    yield {"type": "done", **done}
+    usage = result.usage or {}
+    tokens = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+    chat.session_id = result.session_id
+    chat.turns.append({"user": text, "parts": parts, "tokens": tokens})
+    yield {"type": "done", "tokens": tokens}
 
 
 # ---------- 화면과 주고받기 ----------
+async def ready(state: Any) -> bool:
+    """새 질문을 받을 수 있는지 본다. 멈춘 답을 정리하는 데 1초쯤 걸려서 잠깐은 기다린다."""
+    with anyio.move_on_after(3):
+        while state.busy.locked():
+            await anyio.sleep(0.05)
+    return not state.busy.locked()
+
+
 async def chat_api(request: Request) -> Response:
     try:
         text = (await request.json())["message"].strip()
@@ -196,7 +189,7 @@ async def chat_api(request: Request) -> Response:
     if not text:
         return JSONResponse({"error": "보낼 내용을 적어 주세요."}, status_code=400)
     state = request.app.state
-    if state.busy.locked():
+    if not await ready(state):
         return JSONResponse({"error": "아직 앞 질문에 답하고 있어요."}, status_code=409)
 
     async def events() -> AsyncIterator[str]:
@@ -204,8 +197,10 @@ async def chat_api(request: Request) -> Response:
             try:
                 async for event in answer(state, text):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-            except Exception as e:
-                yield f"data: {json.dumps({'type': 'error', 'text': explain(e)}, ensure_ascii=False)}\n\n"
+            except Exception:
+                log.exception("답변 중 오류")
+                error = {"type": "error", "text": "예상하지 못한 오류가 났어요. 웹 서버를 켠 터미널에서 자세한 내용을 볼 수 있어요."}
+                yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
@@ -216,9 +211,9 @@ async def history_api(request: Request) -> Response:
 
 async def new_api(request: Request) -> Response:
     state = request.app.state
-    if state.busy.locked():
+    if not await ready(state):
         return JSONResponse({"error": "아직 앞 질문에 답하고 있어요."}, status_code=409)
-    state.chat = Chat(state.instructions)
+    state.chat = Chat()
     return JSONResponse({"ok": True})
 
 
@@ -227,7 +222,7 @@ async def index(request: Request) -> Response:
 
 
 class LocalOnly:
-    """다른 웹사이트가 몰래 이 서버에 요청을 보내 내 요금을 쓰거나 스펙을 바꾸지 못하게 한다."""
+    """다른 웹사이트가 몰래 이 서버에 요청을 보내 내 한도를 쓰거나 스펙을 바꾸지 못하게 한다."""
 
     HEADERS = [
         (b"content-security-policy", b"default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),

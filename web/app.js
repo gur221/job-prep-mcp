@@ -28,8 +28,8 @@ class Answer {
     this.waiting = add(this.root, "waiting", "생각하는 중");
   }
 
-  text(kind, piece) {
-    if (this.block?.kind !== kind) this.block = { kind, text: "", node: add(this.root, kind === "text" ? "text" : "progress") };
+  text(piece) {
+    this.block ??= { text: "", node: add(this.root, "text") };
     this.block.text += piece;
     this.root.append(this.waiting);
     this.block.frame ??= requestAnimationFrame(() => this.draw(this.block));
@@ -37,7 +37,7 @@ class Answer {
 
   draw(block) {
     block.frame = null;
-    follow(() => block.node.replaceChildren(block.kind === "text" ? render(block.text) : block.text.trim()));
+    follow(() => block.node.replaceChildren(render(block.text)));
   }
 
   tool({ id, title, status }) {
@@ -69,15 +69,15 @@ class Answer {
   }
 
   handle(event) {
-    if (event.type === "text" || event.type === "progress") this.text(event.type, event.text);
+    if (event.type === "text") this.text(event.text);
     else if (event.type === "tool") this.tool(event);
     else if (event.type === "tool_done") this.tools.get(event.id).className = `tool ${event.status}`;
     else if (event.type === "error") this.error(event.text);
-    else if (event.type === "done") this.finish(costNote(event));
+    else if (event.type === "done") this.finish(usageNote(event));
   }
 }
 
-const costNote = ({ cost, tokens }) => `약 $${cost.toFixed(3)} · ${tokens.toLocaleString("ko-KR")} 토큰`;
+const usageNote = ({ tokens }) => `${tokens.toLocaleString("ko-KR")} 토큰 사용`;
 
 // ---------- 서버와 주고받기 ----------
 async function* readEvents(response) {
@@ -175,6 +175,6 @@ for (const turn of turns) {
   add(messages, "question", turn.user);
   const answer = new Answer();
   turn.parts.forEach((part) => answer.handle(part));
-  answer.finish(costNote(turn));
+  answer.finish(usageNote(turn));
 }
 log.scrollTop = log.scrollHeight;
