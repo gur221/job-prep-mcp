@@ -62,14 +62,19 @@ class JobsApiError(Exception):
     """사용자에게 그대로 보여줘도 되는 오류. 인증키는 절대 담지 않는다."""
 
 
-def load_key() -> str:
-    key = os.environ.get(KEY_NAME, "")
-    if not key and ENV_FILE.exists():
+def read_env(name: str) -> str:
+    """환경 변수에서, 없으면 .env 파일에서 값을 읽는다."""
+    value = os.environ.get(name, "")
+    if not value and ENV_FILE.exists():
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == KEY_NAME:
-                key = value
-    key = key.strip().strip("'\"")
+            key, _, text = line.partition("=")
+            if key.strip() == name:
+                value = text
+    return value.strip().strip("'\"")
+
+
+def load_key() -> str:
+    key = read_env(KEY_NAME)
     if not key:
         raise JobsApiError(f".env 파일의 {KEY_NAME}= 뒤에 공공데이터포털 인증키를 넣어 주세요. 키를 채팅에 붙여 넣지는 마세요.")
     return unquote(key)  # 'Encoding' 키를 넣어도 두 번 인코딩되지 않게 원래 모양으로 되돌린다

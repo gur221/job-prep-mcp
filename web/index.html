@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>취업준비 도우미</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>취업준비 도우미</h1>
+    <button id="new" type="button">새 대화</button>
+  </header>
+
+  <main id="log">
+    <section id="empty">
+      <h2>무엇부터 볼까요?</h2>
+      <p>스펙을 말하면 저장하고, 실제 공공기관 공고와 비교해 드려요.</p>
+      <div id="examples">
+        <button type="button">내 스펙에서 비어 있는 게 뭐야?</button>
+        <button type="button">신입으로 지원할 만한 IT 공고 찾아줘</button>
+        <button type="button">샘플뱅크 백엔드에 가려면 뭐가 부족해?</button>
+        <button type="button">지금까지 지원한 회사 정리해줘</button>
+      </div>
+    </section>
+    <div id="messages" aria-live="polite"></div>
+  </main>
+
+  <form id="form">
+    <textarea id="input" rows="1" placeholder="메시지를 입력하세요" aria-label="메시지" autofocus></textarea>
+    <button id="send" type="submit">보내기</button>
+    <button id="stop" type="button" hidden>멈추기</button>
+  </form>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
