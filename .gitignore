@@ -3,6 +3,9 @@ data/profile.json
 data/applications.json
 data/*.tmp
 
+# 받아 둔 채용공고
+data/cache/
+
 # 인증키: 절대 올리지 않는다
 .env
 
