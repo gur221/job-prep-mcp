@@ -19,6 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+import interview
 import jobs_api
 import matching as m
 
@@ -32,6 +33,7 @@ LOCK = threading.Lock()
 
 Degree = Literal["고졸", "전문학사", "학사", "석사", "박사"]
 Status = Literal["재학", "휴학", "졸업예정", "졸업", "재직", "퇴사"]
+Military = Literal["군필", "면제", "복무 중", "미필", "해당 없음"]
 Size = Literal["대기업", "중견기업", "중소기업", "스타트업", "공기업", "외국계", "기타"]
 Stage = Literal["지원완료", "서류합격", "면접진행", "최종합격", "서류탈락", "면접탈락", "최종탈락"]
 
@@ -46,6 +48,8 @@ mcp = MCPServer(
         "사용자의 취업 준비를 돕는 도구입니다. 스펙이나 지원 결과를 들으면 저장하고, 추천이나 분석 전에는 "
         "저장된 정보를 사용하세요. 사용자가 말하지 않은 스펙, 날짜, 결과를 추측해서 저장하지 마세요. "
         "상태가 '미입력'인 항목은 부족한 게 아니라 아직 모르는 것이니 사용자에게 물어보세요. "
+        "스펙을 채우자고 하면 get_profile의 next_question부터 한 번에 하나씩 묻고, 답을 들을 때마다 save_profile로 저장한 뒤 "
+        "돌려받은 next_question으로 이어 가세요. 말하고 싶지 않거나 모른다고 하면 skip에 넣고 넘어가세요. "
         "실제 채용공고는 search_real_jobs와 get_real_job으로 찾으세요. 공공기관 공고만 나옵니다. "
         "그 밖의 도구가 쓰는 회사와 합격자 데이터는 연습용 가상 샘플이므로, 답할 때 실제 채용 정보가 아니라고 알려주세요. "
         "데이터에 없는 회사의 요구 스펙이나 합격자 정보를 지어내지 마세요."
@@ -85,7 +89,7 @@ def save(path: Path, data: Any) -> None:
 def load_profile() -> dict:
     profile = load(PROFILE_FILE, {})
     if not profile:
-        raise ToolError("저장된 스펙이 없어요. 사용자에게 전공, 학력, 자격증 등을 물어본 뒤 save_profile로 먼저 저장해 주세요.")
+        raise ToolError("저장된 스펙이 없어요. get_profile의 next_question부터 사용자에게 물어보고 save_profile로 먼저 저장해 주세요.")
     return profile
 
 
@@ -118,14 +122,16 @@ def pick_positions(name: str, job: str | None) -> tuple[dict, list[dict]]:
 
 
 # ---------- 내 정보 ----------
-PROFILE_FIELDS = {
-    "degree": "학력", "major": "전공", "gpa": "학점", "languages": "어학",
-    "certificates": "자격증", "experiences": "경험", "skills": "기술", "desired_jobs": "희망 직무",
-}
+def describe_profile(profile: dict) -> dict[str, Any]:
+    """저장된 스펙과, 이어서 무엇을 물어보면 되는지."""
+    return {
+        "profile": profile, "not_entered": blank_fields(profile),
+        "progress": interview.progress(profile), "next_question": interview.next_question(profile),
+    }
 
 
 def blank_fields(profile: dict) -> list[str]:
-    return [label for key, label in PROFILE_FIELDS.items() if profile.get(key) is None]
+    return [q.label for q in interview.remaining(profile) if profile.get(q.field) is None]
 
 
 def merge(old: list | None, new: list, key) -> list:
@@ -139,6 +145,7 @@ def merge(old: list | None, new: list, key) -> list:
 def save_profile(
     degree: Annotated[Degree | None, Field(description="최종 학력. 재학·졸업예정이면 취득할 학위")] = None,
     status: Annotated[Status | None, Field(description="현재 상태")] = None,
+    available_from: Annotated[str | None, Field(description="근무를 시작할 수 있는 때와 졸업 예정 연월. 예: 바로 가능, 2027년 2월 졸업 후")] = None,
     major: Annotated[str | None, Field(description="전공. 복수전공은 '경영학, 통계학'처럼 함께")] = None,
     gpa: Annotated[float | None, Field(gt=0, description="학점")] = None,
     gpa_scale: Annotated[Literal[4.0, 4.3, 4.5, 100] | None, Field(description="학점 만점 기준. 모르면 비워두면 4.5로 봄")] = None,
@@ -148,16 +155,23 @@ def save_profile(
     skills: Annotated[list[str] | None, Field(description="다룰 줄 아는 기술. 예: Python, Excel, Figma")] = None,
     desired_jobs: Annotated[list[str] | None, Field(description="희망 직무. 예: 백엔드 개발")] = None,
     desired_regions: Annotated[list[str] | None, Field(description="희망 지역. 예: 서울")] = None,
-    situation: Annotated[str | None, Field(description="그 밖의 상황 메모. 예: 내년 2월 졸업, 정보처리기사 필기 합격")] = None,
+    school_region: Annotated[str | None, Field(description="최종학교가 있는 지역. 재학 중이면 지금 학교. 예: 대구")] = None,
+    birth_year: Annotated[int | None, Field(ge=1940, le=2015, description="출생연도. 예: 2001")] = None,
+    military: Annotated[Military | None, Field(description="병역")] = None,
+    extra_points: Annotated[list[str] | None, Field(description="채용 가점 대상. 예: 취업지원대상자(보훈), 장애인")] = None,
+    situation: Annotated[str | None, Field(description="그 밖의 상황 메모. 새로 넘기면 바뀌므로 남길 내용까지 함께 적기. 예: 토익 2026년 3월 취득, SQLD 필기 합격")] = None,
+    skip: Annotated[list[Literal[*interview.FIELDS]] | None, Field(description="사용자가 모르거나 말하고 싶지 않다고 한 항목. 다시 묻지 않게 된다")] = None,
     replace_lists: Annotated[bool, Field(description="True면 이번에 넘긴 목록(어학, 자격증 등)으로 통째로 교체. 항목을 지울 때 사용")] = False,
 ) -> dict[str, Any]:
     """사용자의 스펙과 상황을 저장하거나 수정한다.
 
     바뀐 항목만 넘기면 되고, 넘기지 않은 항목은 그대로 유지된다. 목록 항목은 기존 목록에 추가된다.
     사용자가 '없다'고 말한 항목은 빈 목록([] 또는 {})으로 저장하고, 말하지 않은 항목은 넘기지 않는다.
+    next_question은 이어서 물어볼 질문이고, null이면 다 물어본 것이다.
     """
     given = {
-        "degree": degree, "status": status, "major": major, "gpa": gpa, "gpa_scale": gpa_scale,
+        "degree": degree, "status": status, "available_from": available_from, "major": major, "gpa": gpa,
+        "gpa_scale": gpa_scale, "school_region": school_region, "birth_year": birth_year, "military": military,
         "situation": situation,
     }
     lists = {
@@ -165,11 +179,12 @@ def save_profile(
         "skills": (skills, m.normalize),
         "desired_jobs": (desired_jobs, m.normalize),
         "desired_regions": (desired_regions, m.normalize),
+        "extra_points": (extra_points, m.normalize),
         "experiences": ([e.model_dump(exclude_none=True) for e in experiences] if experiences is not None else None,
                         lambda e: m.normalize(e["title"])),
     }
     given = {k: v for k, v in given.items() if v is not None}
-    if not given and languages is None and all(v is None for v, _ in lists.values()):
+    if not given and not skip and languages is None and all(v is None for v, _ in lists.values()):
         raise ToolError("저장할 내용이 없어요. 바꿀 항목을 하나 이상 넘겨 주세요.")
 
     if languages is not None:
@@ -193,16 +208,17 @@ def save_profile(
         for name, (value, key) in lists.items():
             if value is not None:
                 profile[name] = merge(None if replace_lists else profile.get(name), value, key)
+        skipped = {*(profile.get("skipped") or []), *(skip or [])}
+        profile["skipped"] = [f for f in interview.FIELDS if f in skipped and interview.is_open(profile, f)]
         profile["updated"] = date.today().isoformat()
         save(PROFILE_FILE, profile)
-    return {"profile": profile, "not_entered": blank_fields(profile)}
+    return describe_profile(profile)
 
 
 @mcp.tool(title="내 스펙 보기", annotations=READ)
 def get_profile() -> dict[str, Any]:
-    """저장된 스펙과 아직 입력하지 않은 항목을 보여준다."""
-    profile = load(PROFILE_FILE, {})
-    return {"profile": profile, "not_entered": blank_fields(profile)}
+    """저장된 스펙과 아직 입력하지 않은 항목, 다음에 물어볼 질문을 보여준다."""
+    return describe_profile(load(PROFILE_FILE, {}))
 
 
 # ---------- 지원 이력 ----------

@@ -36,6 +36,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+import interview
 import server
 
 HERE = Path(__file__).parent
@@ -46,7 +47,19 @@ SERVER = "job-prep"
 SYSTEM = """사용자 한 명의 취업 준비를 돕는 도우미입니다. 사용자는 자기 컴퓨터의 채팅 화면에서 혼자 씁니다. 오늘은 {today}입니다.
 
 한국어로 답하세요. 결론을 먼저 말하고, 필요한 만큼만 씁니다. 화면은 제목, 목록, 표, 굵은 글씨, 링크를 보여줄 수 있습니다.
-공고를 소개할 때는 마감일과 원문 링크를 함께 적으세요."""
+공고를 소개할 때는 마감일과 원문 링크를 함께 적으세요.
+
+사용자에게 물어볼 때 고를 만한 답이 있으면 답의 맨 마지막 줄에 아래처럼 적으세요. 화면에서 버튼으로 바뀝니다.
+선택지: 재학 | 졸업예정 | 졸업
+여러 개 고를 수 있으면 이렇게 적습니다.
+선택지(여러 개): Java | Python | 없음
+선택지는 사용자가 누르면 그대로 답이 되는 짧은 말로 적고, 본문에 같은 목록을 되풀이하지 마세요.
+
+스펙을 채우는 질문은 이렇게 합니다.
+- 방금 답을 어떻게 저장했는지 한 문장으로 알려 준 다음, 질문 하나만 굵은 글씨로 묻고 왜 묻는지 짧게 덧붙입니다.
+- 고를 답이 없는 질문에도 선택지에 '건너뛰기'를 넣습니다.
+- 한꺼번에 여러 가지를 말하면 모두 저장하고 남은 것만 묻습니다.
+- 다 물어보면 저장된 스펙을 표로 보여 주고 틀린 곳이 있는지 확인합니다."""
 
 log = logging.getLogger("web")
 logging.getLogger("claude_agent_sdk").setLevel(logging.WARNING)
@@ -89,6 +102,14 @@ def options_for(chat: Chat) -> ClaudeAgentOptions:
         cwd=HERE / "web",  # 대화 기록이 이 프로젝트의 Claude Code 대화 목록에 섞이지 않게 한다
         env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_MAX_RETRIES": "3"},
     )
+
+
+def profile_progress() -> dict[str, int] | None:
+    """스펙을 얼마나 채웠는지. 파일이 깨져서 읽을 수 없으면 화면에 표시하지 않는다."""
+    try:
+        return interview.progress(server.load(server.PROFILE_FILE, {}))
+    except server.ToolError:
+        return None
 
 
 def explain(kind: str | None, detail: str | None, limit: RateLimitInfo | None) -> str:
@@ -169,7 +190,7 @@ async def answer(state: Any, text: str) -> AsyncIterator[dict]:
     tokens = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
     chat.session_id = result.session_id
     chat.turns.append({"user": text, "parts": parts, "tokens": tokens})
-    yield {"type": "done", "tokens": tokens}
+    yield {"type": "done", "tokens": tokens, "progress": profile_progress()}
 
 
 # ---------- 화면과 주고받기 ----------
@@ -206,7 +227,7 @@ async def chat_api(request: Request) -> Response:
 
 
 async def history_api(request: Request) -> Response:
-    return JSONResponse({"turns": request.app.state.chat.turns}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"turns": request.app.state.chat.turns, "progress": profile_progress()}, headers={"Cache-Control": "no-store"})
 
 
 async def new_api(request: Request) -> Response:

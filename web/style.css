@@ -30,6 +30,7 @@ header, #log > *, form { width: 100%; max-width: 780px; margin-inline: auto; pad
 
 header { display: flex; align-items: center; justify-content: space-between; padding-block: 14px; }
 h1 { margin: 0; font-size: 17px; }
+h1, #new { white-space: nowrap; }
 
 button {
   font: inherit;
@@ -47,11 +48,23 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 #log { overflow-y: auto; scrollbar-gutter: stable both-edges; padding-block: 12px 28px; }
 
+#progress { display: flex; align-items: center; gap: 10px; margin-left: auto; margin-right: 16px; color: var(--muted); font-size: 14px; white-space: nowrap; }
+progress { width: 96px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+
 #empty { padding-top: 12vh; }
 #empty h2 { margin: 0; font-size: 26px; }
 #empty p { margin: 6px 0 22px; color: var(--muted); }
 #examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+#examples > :is(h2, p) { grid-column: 1 / -1; }
+#examples p { margin-block: -4px 12px; }
 #examples button { text-align: left; padding: 13px 16px; }
+
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.choices .hint { flex-basis: 100%; color: var(--muted); font-size: 13.5px; }
+:is(#start button, .choices [aria-pressed="true"]) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 .question {
   width: fit-content;
@@ -118,4 +131,5 @@ textarea {
 
 @keyframes spin { to { rotate: 360deg; } }
 @keyframes fade { from { opacity: 0.45; } }
+@media (max-width: 480px) { #progress progress { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 3s !important; } }

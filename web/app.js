@@ -2,6 +2,8 @@ import { render } from "./markdown.js";
 
 const $ = (id) => document.getElementById(id);
 const log = $("log"), messages = $("messages"), input = $("input"), send = $("send"), stop = $("stop");
+const CHOICES = /\n*^[ *]*선택지(\(여러 개\))?[ *]*:[ *]*(.*)$\n*(?![\s\S])/m; // 답의 맨 마지막 줄
+const ALONE = ["없음", "건너뛰기", "어디든 좋아요", "아직 못 정했어요"]; // 여러 개를 고르는 질문에서도 누르면 바로 답이 되는 말
 let running = null; // 답을 받는 중이면 AbortController
 
 function add(parent, className, text = "") {
@@ -25,6 +27,7 @@ class Answer {
     this.root = add(messages, "answer");
     this.tools = new Map();
     this.block = null; // 지금 글자가 붙고 있는 덩어리
+    this.choices = null; // 마지막 줄에 적힌 선택지
     this.waiting = add(this.root, "waiting", "생각하는 중");
   }
 
@@ -37,11 +40,13 @@ class Answer {
 
   draw(block) {
     block.frame = null;
-    follow(() => block.node.replaceChildren(render(block.text)));
+    this.choices = block.text.match(CHOICES);
+    follow(() => block.node.replaceChildren(render(block.text.replace(CHOICES, ""))));
   }
 
   tool({ id, title, status }) {
     this.flush();
+    this.choices = null;
     follow(() => {
       this.tools.set(id, add(this.root, `tool ${status}`, title));
       this.root.append(this.waiting);
@@ -60,10 +65,16 @@ class Answer {
     this.flush();
     this.waiting.remove();
     for (const node of this.tools.values()) if (node.classList.contains("running")) node.className = "tool error";
-    if (note) follow(() => add(this.root, "note", note));
+    clearChoices();
+    follow(() => {
+      if (this.choices) showChoices(this.root, this.choices[2].split("|"), Boolean(this.choices[1]));
+      if (note) add(this.root, "note", note);
+    });
   }
 
   error(text) {
+    this.flush();
+    this.choices = null;
     this.finish();
     follow(() => add(this.root, "error", text).setAttribute("role", "alert"));
   }
@@ -75,6 +86,47 @@ class Answer {
     else if (event.type === "error") this.error(event.text);
     else if (event.type === "done") this.finish(usageNote(event));
   }
+}
+
+// ---------- 고를 수 있는 답 ----------
+const clearChoices = () => document.querySelectorAll(".choices").forEach((node) => node.remove());
+
+function showChoices(parent, words, multiple) {
+  const box = add(parent, "choices");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", multiple ? "여러 개 고를 수 있는 답" : "고를 수 있는 답");
+  for (const word of words.map((w) => w.replaceAll("*", "").trim()).filter(Boolean)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = word;
+    if (multiple && !ALONE.includes(word)) {
+      button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => toggle(button, word));
+    } else button.addEventListener("click", () => ask(word));
+    box.append(button);
+  }
+  if (multiple) add(box, "hint", "여러 개 고른 뒤 보내기를 누르세요. 직접 적어도 돼요.");
+}
+
+// 고른 답은 입력창에 쉼표로 모은다. 직접 적은 말은 그대로 둔다
+function toggle(button, word) {
+  const words = input.value.split(",").map((w) => w.trim()).filter(Boolean);
+  const on = !words.includes(word);
+  input.value = (on ? [...words, word] : words.filter((w) => w !== word)).join(", ");
+  button.setAttribute("aria-pressed", String(on));
+  resize();
+}
+
+// ---------- 스펙을 얼마나 채웠는지 ----------
+function showProgress(progress) {
+  if (!progress) return;
+  const { answered, total } = progress, box = $("progress"), done = answered === total;
+  box.hidden = false;
+  box.firstElementChild.textContent = done ? "스펙 완성" : `스펙 ${answered}/${total}`;
+  Object.assign(box.lastElementChild, { max: total, value: answered });
+  $("start").hidden = done;
+  $("examples").hidden = !done;
+  $("start").querySelector("button").textContent = answered ? "이어서 채우기" : "시작하기";
 }
 
 const usageNote = ({ tokens }) => `${tokens.toLocaleString("ko-KR")} 토큰 사용`;
@@ -104,7 +156,9 @@ function setRunning(controller) {
 }
 
 async function ask(text) {
+  if (running) return;
   $("empty").hidden = true;
+  clearChoices();
   add(messages, "question", text);
   const answer = new Answer();
   log.scrollTop = log.scrollHeight;
@@ -118,6 +172,7 @@ async function ask(text) {
     }
     for await (const event of readEvents(response)) {
       answer.handle(event);
+      if (event.type === "done") showProgress(event.progress);
       ended ||= event.type === "done" || event.type === "error";
     }
     if (!ended) answer.error("답을 받다가 연결이 끊겼어요. 다시 보내 주세요.");
@@ -157,8 +212,9 @@ input.addEventListener("keydown", (e) => {
 stop.addEventListener("click", () => running?.abort());
 
 $("examples").addEventListener("click", (e) => {
-  if (e.target.matches("button") && !running) ask(e.target.textContent);
+  if (e.target.matches("button")) ask(e.target.textContent);
 });
+$("start").querySelector("button").addEventListener("click", () => ask("내 스펙을 채울게. 하나씩 물어봐줘."));
 
 $("new").addEventListener("click", async () => {
   const response = await post("/api/new", {}).catch(() => null);
@@ -169,7 +225,9 @@ $("new").addEventListener("click", async () => {
 });
 
 // 새로고침해도 하던 대화를 다시 보여준다
-const { turns } = await (await fetch("/api/history")).json();
+const { turns, progress } = await (await fetch("/api/history")).json();
+showProgress(progress);
+if (!progress) $("examples").hidden = false;
 $("empty").hidden = turns.length > 0;
 for (const turn of turns) {
   add(messages, "question", turn.user);

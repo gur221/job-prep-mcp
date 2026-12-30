@@ -10,14 +10,20 @@
 <body>
   <header>
     <h1>취업준비 도우미</h1>
+    <div id="progress" hidden><span></span><progress></progress></div>
     <button id="new" type="button">새 대화</button>
   </header>
 
   <main id="log">
     <section id="empty">
-      <h2>무엇부터 볼까요?</h2>
-      <p>스펙을 말하면 저장하고, 실제 공공기관 공고와 비교해 드려요.</p>
-      <div id="examples">
+      <div id="start" hidden>
+        <h2>스펙부터 채워볼까요?</h2>
+        <p>취업에 필요한 것만 하나씩 물어볼게요. 모르거나 말하기 싫은 건 건너뛰어도 돼요.</p>
+        <button type="button"></button>
+      </div>
+      <div id="examples" hidden>
+        <h2>무엇부터 볼까요?</h2>
+        <p>채운 스펙을 실제 공공기관 공고와 비교해 드려요.</p>
         <button type="button">내 스펙에서 비어 있는 게 뭐야?</button>
         <button type="button">신입으로 지원할 만한 IT 공고 찾아줘</button>
         <button type="button">샘플뱅크 백엔드에 가려면 뭐가 부족해?</button>
