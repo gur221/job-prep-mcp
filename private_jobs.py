@@ -8,21 +8,17 @@ API 설명: https://developers.greenhouse.io/job-board.html
 from __future__ import annotations
 
 import html
-import json
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from datetime import date
 from typing import Any
 
 import httpx2
 
-from jobs_api import JobsApiError, days_left, shorten
+from jobs_api import JobsApiError, days_left, read_cache, shorten, write_cache
 from matching import normalize, overlaps
 
 BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/{}/jobs"
-CACHE_FILE = Path(__file__).parent / "data" / "cache" / "private_jobs.json"
-CACHE_SECONDS = 3600  # 물어볼 때마다 모든 회사에 다시 요청하지 않게 한 시간 동안은 받아 둔 것을 쓴다
 TIMEOUT = 20
 PREVIEW = 500
 
@@ -30,6 +26,13 @@ COMPANIES = {
     "coupang": "쿠팡", "daangn": "당근", "krafton": "크래프톤", "furiosaai": "퓨리오사AI", "moloco": "몰로코",
     "sendbird": "센드버드", "riotgames": "라이엇게임즈", "databricks": "데이터브릭스", "datadog": "데이터독",
     "appier": "애피어", "mongodb": "몽고DB", "cloudflare": "클라우드플레어",
+}
+# 업종과 규모. 지원했던 회사와 비슷한 곳을 찾을 때 쓴다. 적지 않아도 공고는 나온다
+ABOUT = {
+    "쿠팡": ("이커머스", "대기업"), "당근": ("IT서비스", "스타트업"), "크래프톤": ("게임", "대기업"),
+    "퓨리오사AI": ("반도체", "스타트업"), "몰로코": ("광고", "외국계"), "센드버드": ("IT서비스", "외국계"),
+    "라이엇게임즈": ("게임", "외국계"), "데이터브릭스": ("IT서비스", "외국계"), "데이터독": ("IT서비스", "외국계"),
+    "애피어": ("광고", "외국계"), "몽고DB": ("IT서비스", "외국계"), "클라우드플레어": ("IT서비스", "외국계"),
 }
 
 IN_KOREA = re.compile(r"korea|seoul|서울|pangyo|판교", re.I)
@@ -64,10 +67,12 @@ YEARS = re.compile(
     r"(?<!\d)(\d{1,2})\s*(?:년?\s*[~\-–]\s*\d{1,2}\s*년|년\s*(?:이상|차|내외|정도|\+)"
     r"|(?:[~\-–]\s*\d{1,2}\s*)?\+?\s*(?:or more\s+)?(?:years?|yrs)\b)", re.I)
 
+DEADLINE = re.compile(r"(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:(?!입사|\d\s*월)[^\n]){0,25}?(?:까지|마감)")
+
 # ---------- 공고 글에서 자격 요건과 우대 사항 찾기 ----------
 REQUIRED = re.compile(r"자격\s*요건|지원\s*자격|지원\s*요건|필수\s*요건|이런 분(과|을)|qualifications|requirements|who you are|look(ing)? for|you (need to )?have|you bring|will have$|be this person", re.I)
 PREFERRED = re.compile(r"우대|더 좋아요|preferred|desired|nice to have|bonus|plus", re.I)
-OTHER = re.compile(r"전형|근무|고용|채용 절차|참고|혜택|복지|유의|개인정보|benefits|process|recruitment|details|about|equal opportunity|privacy", re.I)
+OTHER = re.compile(r"전형|근무|고용|채용 절차|참고|혜택|복지|유의|개인정보|benefits|process|recruitment|details|about|equal opportunity|privacy|why join|합류", re.I)
 
 
 def to_text(content: str) -> str:
@@ -114,6 +119,23 @@ def judge_career(title: str, required: str, text: str, stated: str | None) -> tu
     return (EXPERIENCED if SENIOR_TITLE.search(title) else UNCLEAR), years
 
 
+def find_deadline(text: str, today: date) -> str | None:
+    """마감일 칸은 비어 있고 글에만 '1월 10일까지'처럼 적은 공고가 있다.
+
+    연도가 없으면 오늘과 가까운 앞날로 본다. 예전에 올린 공고를 고쳐 쓰는 회사가 있어서 올린 날로는 알 수 없다.
+    """
+    if not (match := DEADLINE.search(text)):
+        return None
+    year, month, day = (int(x) if x else None for x in match.groups())
+    try:
+        if year:
+            return date(year, month, day).isoformat()
+        found = date(today.year, month, day)
+        return (found if (today - found).days <= 30 else date(today.year + 1, month, day)).isoformat()
+    except ValueError:  # 13월 같은 오타
+        return None
+
+
 def clean(company: str, raw: dict) -> dict | None:
     """API가 준 공고 하나를 정리한다. 한국 근무가 아니면 None."""
     place = raw["location"]["name"]
@@ -128,7 +150,7 @@ def clean(company: str, raw: dict) -> dict | None:
         "id": f"{company}-{raw['id']}", "company": COMPANIES[company], "title": title,
         "location": place if IN_KOREA.search(place) else offices, "career": career, "min_years": years,
         "employment": extra.get("Employment Type"), "posted": (raw.get("first_published") or "")[:10] or None,
-        "deadline": (raw.get("application_deadline") or "")[:10] or None, "url": raw["absolute_url"],
+        "deadline": (raw.get("application_deadline") or "")[:10] or find_deadline(text, date.today()), "url": raw["absolute_url"],
         "required": required, "preferred": preferred, "text": text,
     }
 
@@ -144,12 +166,8 @@ def fetch(company: str) -> list[dict] | None:
 
 def load_all() -> tuple[list[dict], list[str]]:
     """(모든 회사의 한국 공고, 가져오지 못한 회사)"""
-    try:
-        cached = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        if time.time() - cached["saved_at"] < CACHE_SECONDS and cached["companies"] == list(COMPANIES):
-            return cached["jobs"], []
-    except (OSError, ValueError, KeyError):
-        pass
+    if (saved := read_cache("private_jobs.json", list(COMPANIES))) is not None:
+        return saved, []
     with ThreadPoolExecutor(6) as pool:
         results = dict(zip(COMPANIES, pool.map(fetch, COMPANIES)))
     jobs = [job for found in results.values() for job in found or []]
@@ -157,10 +175,7 @@ def load_all() -> tuple[list[dict], list[str]]:
     if len(failed) == len(COMPANIES):
         raise JobsApiError("민간기업 채용 사이트에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
     if not failed:
-        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        temp = CACHE_FILE.with_suffix(".tmp")
-        temp.write_text(json.dumps({"saved_at": time.time(), "companies": list(COMPANIES), "jobs": jobs}, ensure_ascii=False), encoding="utf-8")
-        temp.replace(CACHE_FILE)
+        write_cache("private_jobs.json", list(COMPANIES), jobs)
     return jobs, failed
 
 

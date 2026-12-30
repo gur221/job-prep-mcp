@@ -6,8 +6,10 @@ API 설명: https://www.data.go.kr/data/15125273/openapi.do
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -22,8 +24,11 @@ PAGE_URL = "https://job.alio.go.kr/recruitview.do?idx={}"
 # API가 주는 첨부파일 주소는 메인 화면으로 넘어가서, 같은 파일 번호로 잡알리오 주소를 만든다
 FILE_URL = "https://www.alio.go.kr/download/download.json?fileNo={}"
 ENV_FILE = Path(__file__).parent / ".env"
+CACHE_DIR = Path(__file__).parent / "data" / "cache"
+CACHE_SECONDS = 3600  # 물어볼 때마다 전부 다시 받지 않게 한 시간 동안은 받아 둔 것을 쓴다
 KEY_NAME = "DATA_GO_KR_KEY"
 TIMEOUT = 15
+ROWS = 1000  # 전체 공고를 받을 때 한 번에 가져올 개수
 PREVIEW = 700  # 목록에서 지원자격 같은 긴 글을 이 길이까지만 보여준다
 CUT_MARK = " …(뒤에 더 있음)"
 
@@ -103,15 +108,32 @@ def call(path: str, params: dict) -> dict:
     return body
 
 
+# ---------- 받아 둔 공고 ----------
+def read_cache(name: str, key: Any) -> list[dict] | None:
+    """한 시간 안에 받아 둔 공고. key가 그때와 다르면(예: 회사 목록을 고쳤으면) 쓰지 않는다."""
+    try:
+        saved = json.loads((CACHE_DIR / name).read_text(encoding="utf-8"))
+        return saved["jobs"] if saved["key"] == key and time.time() - saved["saved_at"] < CACHE_SECONDS else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_cache(name: str, key: Any, jobs: list[dict]) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    temp = CACHE_DIR / f"{name}.{os.getpid()}.tmp"
+    temp.write_text(json.dumps({"saved_at": time.time(), "key": key, "jobs": jobs}, ensure_ascii=False), encoding="utf-8")
+    temp.replace(CACHE_DIR / name)
+
+
 # ---------- 검색 조건 ----------
 def find_codes(table: dict[str, str], text: str) -> dict[str, str]:
     return {name: code for name, code in table.items() if overlaps(text, name)}
 
 
 def fields_for_jobs(jobs: list[str]) -> list[str]:
-    """희망 직무('IT', '백엔드 개발')를 공고의 직무 분야('정보통신')로 바꾼다."""
-    return [field for field, hints in FIELD_HINTS.items()
-            if any(hint in normalize(job) for job in jobs for hint in hints)]
+    """희망 직무('IT', '백엔드 개발')를 공고의 직무 분야('정보통신')로 바꾼다. '기계 설계'처럼 분야 이름이 들어 있으면 그 분야도 고른다."""
+    return [field for field in FIELDS
+            if any(hint in normalize(job) for job in jobs for hint in [*FIELD_HINTS.get(field, []), *field.split(".")])]
 
 
 # ---------- 응답 정리 ----------
@@ -182,6 +204,21 @@ def search(fields: list[str], regions: list[str], degree: str | None, career: st
         "total": sum(b.get("totalCount", 0) for b in bodies),
         "jobs": [summarize(x) for x in rows[(page - 1) * limit:page * limit]],
     }
+
+
+def load_all() -> list[dict]:
+    """지금 접수 중인 공고 전부를 API가 준 모양 그대로."""
+    today = date.today().isoformat()  # 날짜가 바뀌면 마감된 공고가 섞이므로 새로 받는다
+    if (saved := read_cache("public_jobs.json", today)) is not None:
+        return saved
+    rows: list[dict] = []
+    while True:
+        body = call("list", {"ongoingYn": "Y", "pageNo": len(rows) // ROWS + 1, "numOfRows": ROWS})
+        rows += (found := body.get("result") or [])
+        if len(found) < ROWS or len(rows) >= body.get("totalCount", 0):
+            break
+    write_cache("public_jobs.json", today, rows)
+    return rows
 
 
 def detail(job_id: int) -> dict[str, Any]:
