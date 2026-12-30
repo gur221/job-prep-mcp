@@ -1,6 +1,7 @@
 """민간기업이 자기 채용 사이트에 올린 공고를 가져온다.
 
 여기 있는 회사들은 Greenhouse라는 채용 서비스를 쓰고, 그 공고를 누구나 읽을 수 있는 API로 공개한다. 인증키가 필요 없다.
+모아서 쌓는 일은 collect.py가 한다.
 API 설명: https://developers.greenhouse.io/job-board.html
 회사를 더하려면 COMPANIES에 한 줄 적는다. 채용 페이지 주소가 job-boards.greenhouse.io/이름 이면 그 이름을 쓴다.
 """
@@ -9,13 +10,12 @@ from __future__ import annotations
 
 import html
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any
 
 import httpx2
 
-from jobs_api import JobsApiError, days_left, read_cache, shorten, write_cache
+from jobs_api import JobsApiError, days_left, shorten
 from matching import normalize, overlaps
 
 BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/{}/jobs"
@@ -122,7 +122,7 @@ def judge_career(title: str, required: str, text: str, stated: str | None) -> tu
 def find_deadline(text: str, today: date) -> str | None:
     """마감일 칸은 비어 있고 글에만 '1월 10일까지'처럼 적은 공고가 있다.
 
-    연도가 없으면 오늘과 가까운 앞날로 본다. 예전에 올린 공고를 고쳐 쓰는 회사가 있어서 올린 날로는 알 수 없다.
+    연도가 없으면 공고를 본 날(today)과 가까운 앞날로 본다. 예전에 올린 공고를 고쳐 쓰는 회사가 있어서 올린 날로는 알 수 없다.
     """
     if not (match := DEADLINE.search(text)):
         return None
@@ -136,47 +136,40 @@ def find_deadline(text: str, today: date) -> str | None:
         return None
 
 
-def clean(company: str, raw: dict) -> dict | None:
-    """API가 준 공고 하나를 정리한다. 한국 근무가 아니면 None."""
+def korean_place(raw: dict) -> str | None:
+    """한국 근무지. 다른 나라 공고면 None."""
     place = raw["location"]["name"]
     offices = ", ".join(o["name"] for o in raw.get("offices") or [] if o.get("name"))
-    if TEST_POSTING.search(place) or not IN_KOREA.search(f"{place} {offices}"):
+    if TEST_POSTING.search(place):
         return None
+    return next((p for p in (place, offices) if IN_KOREA.search(p)), None)
+
+
+def clean(company: str, raw: dict, today: date) -> dict:
+    """API가 준 공고 하나를 정리한다. today는 이 공고를 마지막으로 본 날이다."""
     extra = {m["name"]: m["value"] for m in raw.get("metadata") or [] if isinstance(m["value"], str)}
     title, text = raw["title"].strip(), to_text(raw.get("content", ""))
     required, preferred = sections(text)
     career, years = judge_career(title, required, text, extra.get("Prior Experience"))
     return {
         "id": f"{company}-{raw['id']}", "company": COMPANIES[company], "title": title,
-        "location": place if IN_KOREA.search(place) else offices, "career": career, "min_years": years,
+        "location": korean_place(raw), "career": career, "min_years": years,
         "employment": extra.get("Employment Type"), "posted": (raw.get("first_published") or "")[:10] or None,
-        "deadline": (raw.get("application_deadline") or "")[:10] or find_deadline(text, date.today()), "url": raw["absolute_url"],
+        "deadline": (raw.get("application_deadline") or "")[:10] or find_deadline(text, today), "url": raw["absolute_url"],
         "required": required, "preferred": preferred, "text": text,
     }
 
 
-def fetch(company: str) -> list[dict] | None:
+def fetch(company: str) -> list[dict]:
+    """한 회사의 한국 공고 전부를 API가 준 모양 그대로."""
     try:
         response = httpx2.get(BOARD_URL.format(company), params={"content": "true"}, timeout=TIMEOUT)
         response.raise_for_status()
-        return [job for raw in response.json()["jobs"] if (job := clean(company, raw))]
-    except (httpx2.HTTPError, ValueError, KeyError):
-        return None
-
-
-def load_all() -> tuple[list[dict], list[str]]:
-    """(모든 회사의 한국 공고, 가져오지 못한 회사)"""
-    if (saved := read_cache("private_jobs.json", list(COMPANIES))) is not None:
-        return saved, []
-    with ThreadPoolExecutor(6) as pool:
-        results = dict(zip(COMPANIES, pool.map(fetch, COMPANIES)))
-    jobs = [job for found in results.values() for job in found or []]
-    failed = [COMPANIES[c] for c, found in results.items() if found is None]
-    if len(failed) == len(COMPANIES):
-        raise JobsApiError("민간기업 채용 사이트에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
-    if not failed:
-        write_cache("private_jobs.json", list(COMPANIES), jobs)
-    return jobs, failed
+        return [raw for raw in response.json()["jobs"] if korean_place(raw)]
+    except httpx2.HTTPStatusError as e:
+        raise JobsApiError(f"채용 사이트가 오류를 보냈어요 (HTTP {e.response.status_code}).") from None
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError) as e:
+        raise JobsApiError(f"채용 사이트에 연결하지 못했어요 ({type(e).__name__}).") from None
 
 
 def title_pattern(jobs: list[str]) -> str | None:
@@ -199,8 +192,8 @@ def summarize(job: dict) -> dict[str, Any]:
     }
 
 
-def search(jobs: list[str], company: str | None, career: str | None, keyword: str | None, page: int, limit: int) -> dict[str, Any]:
-    found, failed = load_all()
+def search(found: list[dict], jobs: list[str], company: str | None, career: str | None, keyword: str | None, page: int, limit: int) -> dict[str, Any]:
+    """쌓아 둔 공고(found)에서 조건에 맞는 것을 고른다."""
     if company:
         found = [j for j in found if overlaps(company, j["company"]) or overlaps(company, j["id"].split("-")[0])]
     if pattern := title_pattern(jobs):
@@ -212,18 +205,15 @@ def search(jobs: list[str], company: str | None, career: str | None, keyword: st
         found = [j for j in found if j["career"] != EXPERIENCED]
     elif career == "경력":
         found = [j for j in found if j["career"] != ENTRY]
-    found.sort(key=lambda j: j["posted"] or "", reverse=True)
     if career == "신입":  # 신입이라고 적힌 공고를 먼저 보여준다
         found.sort(key=lambda j: j["career"] != ENTRY)
     start = (page - 1) * limit
     return {
         "total": len(found), "by_career": counts, "has_more": start + limit < len(found),
-        "jobs": [summarize(j) for j in found[start:start + limit]], "failed_companies": failed,
+        "jobs": [summarize(j) for j in found[start:start + limit]],
     }
 
 
-def detail(job_id: str) -> dict[str, Any]:
-    job = next((j for j in load_all()[0] if j["id"] == job_id), None)
-    if not job:
-        raise JobsApiError(f"'{job_id}' 공고를 찾지 못했어요. 마감됐거나 번호가 틀렸을 수 있어요.")
+def describe(job: dict) -> dict[str, Any]:
+    """공고 하나를 줄이지 않고."""
     return {k: v for k, v in job.items() if k not in ("required", "preferred")} | {"days_left": days_left(job["deadline"])}

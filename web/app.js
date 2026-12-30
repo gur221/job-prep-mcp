@@ -172,6 +172,20 @@ function showProgress(progress) {
   $("start").querySelector("button").textContent = answered ? "이어서 채우기" : "시작하기";
 }
 
+// 공고를 언제 모았는지. 서버가 준 때는 이 컴퓨터의 시각이다
+function showCollected(at) {
+  $("collected").hidden = !at;
+  if (!at) return;
+  const time = new Date(at), midnight = new Date().setHours(0, 0, 0, 0);
+  const day = time >= midnight ? "오늘" : time >= midnight - 86400000 ? "어제" : `${time.getMonth() + 1}월 ${time.getDate()}일`;
+  $("collected").textContent = `공고 ${day} ${time.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} 기준`;
+}
+
+function showStatus({ progress, collected_at }) {
+  showProgress(progress);
+  showCollected(collected_at);
+}
+
 const usageNote = ({ tokens }) => `${tokens.toLocaleString("ko-KR")} 토큰 사용`;
 
 // ---------- 서버와 주고받기 ----------
@@ -215,7 +229,7 @@ async function ask(text) {
     }
     for await (const event of readEvents(response)) {
       answer.handle(event);
-      if (event.type === "done") showProgress(event.progress);
+      if (event.type === "done") showStatus(event);
       ended ||= event.type === "done" || event.type === "error";
     }
     if (!ended) answer.error("답을 받다가 연결이 끊겼어요. 다시 보내 주세요.");
@@ -268,9 +282,9 @@ $("new").addEventListener("click", async () => {
 });
 
 // 새로고침해도 하던 대화를 다시 보여준다
-const { turns, progress } = await (await fetch("/api/history")).json();
-showProgress(progress);
-if (!progress) $("examples").hidden = false;
+const { turns, ...status } = await (await fetch("/api/history")).json();
+showStatus(status);
+if (!status.progress) $("examples").hidden = false;
 $("empty").hidden = turns.length > 0;
 for (const turn of turns) {
   add(messages, "question", turn.user);

@@ -1,15 +1,14 @@
 """공공데이터포털 '공공기관 채용정보 조회서비스'에서 실제 채용공고를 가져온다.
 
+여기서는 가져오고 정리하고 고르기만 한다. 모아서 쌓는 일은 collect.py가 한다.
 API 설명: https://www.data.go.kr/data/15125273/openapi.do
 코드 값은 같은 페이지의 '코드 정의서 v1.2'에서 옮겨 적었다.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -24,8 +23,6 @@ PAGE_URL = "https://job.alio.go.kr/recruitview.do?idx={}"
 # API가 주는 첨부파일 주소는 메인 화면으로 넘어가서, 같은 파일 번호로 잡알리오 주소를 만든다
 FILE_URL = "https://www.alio.go.kr/download/download.json?fileNo={}"
 ENV_FILE = Path(__file__).parent / ".env"
-CACHE_DIR = Path(__file__).parent / "data" / "cache"
-CACHE_SECONDS = 3600  # 물어볼 때마다 전부 다시 받지 않게 한 시간 동안은 받아 둔 것을 쓴다
 KEY_NAME = "DATA_GO_KR_KEY"
 TIMEOUT = 15
 ROWS = 1000  # 전체 공고를 받을 때 한 번에 가져올 개수
@@ -67,6 +64,10 @@ class JobsApiError(Exception):
     """사용자에게 그대로 보여줘도 되는 오류. 인증키는 절대 담지 않는다."""
 
 
+class KeyProblem(JobsApiError):
+    """인증키가 없거나 틀렸다."""
+
+
 def read_env(name: str) -> str:
     """환경 변수에서, 없으면 .env 파일에서 값을 읽는다."""
     value = os.environ.get(name, "")
@@ -81,7 +82,7 @@ def read_env(name: str) -> str:
 def load_key() -> str:
     key = read_env(KEY_NAME)
     if not key:
-        raise JobsApiError(f".env 파일의 {KEY_NAME}= 뒤에 공공데이터포털 인증키를 넣어 주세요. 키를 채팅에 붙여 넣지는 마세요.")
+        raise KeyProblem(f".env 파일의 {KEY_NAME}= 뒤에 공공데이터포털 인증키를 넣어 주세요. 키를 채팅에 붙여 넣지는 마세요.")
     return unquote(key)  # 'Encoding' 키를 넣어도 두 번 인코딩되지 않게 원래 모양으로 되돌린다
 
 
@@ -102,27 +103,10 @@ def call(path: str, params: dict) -> dict:
     if header:
         message = header.get("returnAuthMsg") or header.get("errMsg")
         hint = " 키를 방금 받았다면 등록될 때까지 기다렸다가 다시 시도해 주세요." if header.get("returnReasonCode") == "30" else ""
-        raise JobsApiError(f"인증키 오류: {message}.{hint}")
+        raise KeyProblem(f"인증키 오류: {message}.{hint}")
     if str(body.get("resultCode")) not in ("200", "0", "00"):
         raise JobsApiError(f"채용정보 조회 실패: {body.get('resultMsg')} (코드 {body.get('resultCode')}, HTTP {response.status_code})")
     return body
-
-
-# ---------- 받아 둔 공고 ----------
-def read_cache(name: str, key: Any) -> list[dict] | None:
-    """한 시간 안에 받아 둔 공고. key가 그때와 다르면(예: 회사 목록을 고쳤으면) 쓰지 않는다."""
-    try:
-        saved = json.loads((CACHE_DIR / name).read_text(encoding="utf-8"))
-        return saved["jobs"] if saved["key"] == key and time.time() - saved["saved_at"] < CACHE_SECONDS else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def write_cache(name: str, key: Any, jobs: list[dict]) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    temp = CACHE_DIR / f"{name}.{os.getpid()}.tmp"
-    temp.write_text(json.dumps({"saved_at": time.time(), "key": key, "jobs": jobs}, ensure_ascii=False), encoding="utf-8")
-    temp.replace(CACHE_DIR / name)
 
 
 # ---------- 검색 조건 ----------
@@ -185,49 +169,44 @@ def summarize(raw: dict, length: int | None = PREVIEW) -> dict:
     return {k: v for k, v in item.items() if v is not None}
 
 
-def search(fields: list[str], regions: list[str], degree: str | None, career: str | None,
+def search(rows: list[dict], fields: list[str], regions: list[str], degree: str | None, career: str | None,
            keyword: str | None, page: int, limit: int) -> dict[str, Any]:
-    params = {
-        "ongoingYn": "Y", "recrutPbancTtl": keyword,
-        "ncsCdLst": ",".join(FIELDS[f] for f in fields),
-        "workRgnLst": ",".join(REGIONS[r] for r in regions),
-        "acbgCondLst": ",".join(DEGREE_CODES[degree]) if degree else None,
+    """쌓아 둔 공고(rows)에서 조건에 맞는 것을 고른다. 한 공고에 분야나 지역이 여러 개면 하나만 맞아도 된다."""
+    wanted = {
+        "ncsCdLst": {FIELDS[f] for f in fields},
+        "workRgnLst": {code for r in regions for code in REGIONS[r].split(",")},
+        "acbgCondLst": set(DEGREE_CODES[degree]) if degree else set(),
+        "recrutSe": set(CAREERS[career]) if career else set(),
     }
-    if not career:
-        body = call("list", {**params, "pageNo": page, "numOfRows": limit})
-        return {"total": body.get("totalCount", 0), "jobs": [summarize(x) for x in body.get("result") or []]}
-
-    # 채용구분은 한 번에 하나만 검색되므로 따로 불러 최신순으로 합친 뒤 필요한 페이지만 잘라낸다
-    bodies = [call("list", {**params, "recrutSe": code, "pageNo": 1, "numOfRows": page * limit}) for code in CAREERS[career]]
-    rows = sorted((x for b in bodies for x in b.get("result") or []), key=lambda x: x["recrutPblntSn"], reverse=True)
-    return {
-        "total": sum(b.get("totalCount", 0) for b in bodies),
-        "jobs": [summarize(x) for x in rows[(page - 1) * limit:page * limit]],
-    }
+    found = [raw for raw in rows
+             if all(not codes or codes & set((raw.get(name) or "").split(",")) for name, codes in wanted.items())
+             and (not keyword or normalize(keyword) in normalize(raw["recrutPbancTtl"]))]
+    return {"total": len(found), "jobs": [summarize(raw) for raw in found[(page - 1) * limit:page * limit]]}
 
 
-def load_all() -> list[dict]:
+def fetch_all() -> list[dict]:
     """지금 접수 중인 공고 전부를 API가 준 모양 그대로."""
-    today = date.today().isoformat()  # 날짜가 바뀌면 마감된 공고가 섞이므로 새로 받는다
-    if (saved := read_cache("public_jobs.json", today)) is not None:
-        return saved
     rows: list[dict] = []
     while True:
         body = call("list", {"ongoingYn": "Y", "pageNo": len(rows) // ROWS + 1, "numOfRows": ROWS})
         rows += (found := body.get("result") or [])
         if len(found) < ROWS or len(rows) >= body.get("totalCount", 0):
             break
-    write_cache("public_jobs.json", today, rows)
+    if not rows or len(rows) < body.get("totalCount", 0):  # 덜 온 것을 그대로 쌓으면 빠진 공고가 마감된 것으로 보인다
+        raise JobsApiError("채용정보 서버가 공고를 일부만 보냈어요.")
     return rows
 
 
+def describe(raw: dict) -> dict[str, Any]:
+    """공고 하나를 줄이지 않고."""
+    extra = {"disqualification": shorten(raw.get("disqlfcRsn"), None), "process": shorten(raw.get("scrnprcdrMthdExpln"), None)}
+    return {**summarize(raw, None), **{k: v for k, v in extra.items() if v}}
+
+
 def detail(job_id: int) -> dict[str, Any]:
+    """목록에는 없는 첨부파일까지 보려고 API에 다시 물어본다."""
     raw = call("detail", {"sn": job_id}).get("result")
     if not raw:
         raise JobsApiError(f"{job_id}번 공고를 찾지 못했어요. search_real_jobs 결과의 id를 넣어 주세요.")
-    extra = {
-        "disqualification": shorten(raw.get("disqlfcRsn"), None),
-        "process": shorten(raw.get("scrnprcdrMthdExpln"), None),
-        "files": [{"name": f.get("atchFileNm"), "url": FILE_URL.format(f.get("recrutAtchFileNo"))} for f in raw.get("files") or []],
-    }
-    return {**summarize(raw, None), **{k: v for k, v in extra.items() if v}}
+    files = [{"name": f.get("atchFileNm"), "url": FILE_URL.format(f.get("recrutAtchFileNo"))} for f in raw.get("files") or []]
+    return {**describe(raw), **({"files": files} if files else {})}

@@ -4,8 +4,9 @@ data/applications.json
 data/chat.json
 data/*.tmp
 
-# 받아 둔 채용공고
-data/cache/
+# 모은 채용공고
+data/jobs.db*
+data/collect.log
 
 # 인증키: 절대 올리지 않는다
 .env

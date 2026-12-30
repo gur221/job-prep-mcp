@@ -7,13 +7,12 @@
 from __future__ import annotations
 
 import re
-from datetime import date
 from typing import Any
 
+import collect
 import jobs_api
 import matching as m
 import private_jobs
-from jobs_api import JobsApiError
 
 PUBLIC, PRIVATE = "공공", "민간"
 PER_COMPANY = 2  # 한 회사가 추천을 다 차지하지 않게 회사마다 보여줄 최대 개수
@@ -106,27 +105,10 @@ def from_private(job: dict) -> dict:
     }
 
 
-def load(source: str | None = None) -> tuple[list[dict], list[str]]:
-    """(지금 열려 있는 공고, 가져오지 못한 곳). 한쪽이 안 되면 되는 쪽만 돌려준다."""
-    found, failed, errors = [], [], []
-    if source != PRIVATE:
-        try:
-            found += [from_public(raw) for raw in jobs_api.load_all()]
-        except JobsApiError as e:
-            errors.append(e)
-            failed.append(f"공공기관 전체: {e}")
-    if source != PUBLIC:
-        try:
-            jobs, missing = private_jobs.load_all()
-            found += [from_private(j) for j in jobs if not TALENT_POOL.search(j["title"])]
-            failed += missing
-        except JobsApiError as e:
-            errors.append(e)
-            failed.append(f"민간기업 전체: {e}")
-    if errors and not found:
-        raise errors[0]
-    # 민간은 글에 적힌 날이 지났어도 사이트에 남아 있으면 기간을 늘린 것일 수 있어서 빼지 않는다
-    return [o for o in found if o["source"] == PRIVATE or (o["days_left"] or 0) >= 0], failed
+def load(source: str | None = None) -> tuple[list[dict], dict[str, Any]]:
+    """(지금 열려 있는 공고, 언제 모은 것인지). 민간은 글에 적힌 마감일이 지났어도 기간을 늘린 것일 수 있어서 빼지 않는다."""
+    public, private, about = collect.load(source)
+    return [from_public(raw) for raw in public] + [from_private(j) for j in private if not TALENT_POOL.search(j["title"])], about
 
 
 def find(job_id: str) -> dict | None:
@@ -293,7 +275,7 @@ def with_text(opening: dict, text: str, cut: bool, checks: list[dict], length: i
 
 def recommend(profile: dict, applications: list[dict], jobs: list[str], region: str | None, source: str | None, limit: int) -> dict[str, Any]:
     """희망 직무에 맞고 학력과 경력으로 막히지 않는 공고를 공공과 민간에서 limit개씩."""
-    openings, failed = load(source)
+    openings, about = load(source)
     wanted = Wanted(jobs)
     history = [(a, Wanted([a["job"]])) for a in applications]
     applied = {m.normalize_company(a["company"]) for a in applications}
@@ -320,7 +302,7 @@ def recommend(profile: dict, applications: list[dict], jobs: list[str], region: 
             item["similar_to_history"] = why
         ranked[opening["source"]].append((points(profile, opening, checks, relevance) + boost, item))
 
-    result: dict[str, Any] = {"searched_total": total, "left_out": left_out, "already_applied": sorted(skipped), "failed_companies": failed}
+    result: dict[str, Any] = {"searched_total": total, "left_out": left_out, "already_applied": sorted(skipped), **about}
     result["more_in_company"] = more = {}  # 회사마다 PER_COMPANY개만 보여주므로 남은 개수를 알려준다
     for name, key in ((PUBLIC, "public"), (PRIVATE, "private")):
         chosen, per_company = [], {}
@@ -334,22 +316,23 @@ def recommend(profile: dict, applications: list[dict], jobs: list[str], region: 
     return result
 
 
-def of_company(company: str) -> tuple[list[dict], list[str]]:
+def of_company(company: str) -> tuple[list[dict], dict[str, Any]]:
     """이 회사가 지금 뽑는 공고. '쿠팡', 'coupang', '건강보험공단'처럼 일부만 적어도 찾는다."""
-    openings, failed = load()
+    openings, about = load()
     key = m.normalize_company(company)
     exact = [o for o in openings if m.normalize_company(o["company"]) == key]
     return exact or [o for o in openings if key in m.normalize_company(o["company"]) or m.normalize_company(o["company"]) in key
-                     or (o["source"] == PRIVATE and o["id"].rsplit("-", 1)[0] == key)], failed
+                     or (o["source"] == PRIVATE and o["id"].rsplit("-", 1)[0] == key)], about
 
 
 def known_company(name: str) -> dict[str, str] | None:
-    """지원 기록에 업종과 규모를 채울 때 쓴다. 인터넷에 접속하지 않고 받아 둔 것에서만 찾는다."""
+    """지원 기록에 업종과 규모를 채울 때 쓴다. 인터넷에 접속하지 않고 쌓아 둔 것에서만 찾는다."""
     key = m.normalize_company(name)
     for company, (industry, size) in private_jobs.ABOUT.items():
         if m.normalize_company(company) == key:
             return {"industry": industry, "size": size}
-    saved = jobs_api.read_cache("public_jobs.json", date.today().isoformat()) or []
-    if any(m.normalize_company(raw.get("instNm") or "") == key for raw in saved):
-        return {"industry": "공공", "size": "공기업"}
-    return None
+    try:
+        public = collect.public_companies()
+    except jobs_api.JobsApiError:  # 공고 파일에 문제가 있어도 지원 기록은 저장할 수 있어야 한다
+        return None
+    return {"industry": "공공", "size": "공기업"} if any(m.normalize_company(name) == key for name in public) else None
