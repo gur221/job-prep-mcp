@@ -1,6 +1,7 @@
 # 개인 정보: 내 스펙과 지원 이력은 올리지 않는다
 data/profile.json
 data/applications.json
+data/chat.json
 data/*.tmp
 
 # 받아 둔 채용공고

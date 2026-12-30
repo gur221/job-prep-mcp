@@ -2,6 +2,8 @@
 
 실행: .venv/bin/python web.py  ->  http://127.0.0.1:8000
 
+대화는 data/chat.json에 남아서 껐다 켜도 이어진다. '새 대화'를 누르면 지운다.
+
 브라우저가 이 서버에 말을 보내면 Claude Agent SDK가 Claude에게 전달하고, Claude가 도구를 쓰겠다고 하면
 server.py(MCP 서버)를 불러 결과를 돌려준다. 도구를 server.py에 추가하면 여기서도 바로 쓸 수 있다.
 
@@ -24,8 +26,8 @@ from typing import Any
 import anyio
 import uvicorn
 from claude_agent_sdk import (
-    AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, RateLimitEvent, RateLimitInfo, ResultMessage,
-    SystemMessage, ToolResultBlock, UserMessage,
+    AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, RateLimitEvent, RateLimitInfo, ResultError,
+    ResultMessage, SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage,
 )
 from claude_agent_sdk.types import StreamEvent
 from starlette.applications import Starlette
@@ -36,6 +38,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+import cards
 import interview
 import server
 
@@ -44,10 +47,17 @@ PORT = int(os.environ.get("PORT", 8000))
 MODEL = "claude-opus-5-6"  # 한도를 아끼려면 "claude-sonnet-5-6"으로 바꾼다
 MAX_STEPS = 15  # 질문 하나에 Claude를 부르는 최대 횟수. 한도를 한꺼번에 다 쓰지 않게 막는다
 SERVER = "job-prep"
+CHAT_FILE = server.DATA_DIR / "chat.json"
 SYSTEM = """사용자 한 명의 취업 준비를 돕는 도우미입니다. 사용자는 자기 컴퓨터의 채팅 화면에서 혼자 씁니다. 오늘은 {today}입니다.
 
 한국어로 답하세요. 결론을 먼저 말하고, 필요한 만큼만 씁니다. 화면은 제목, 목록, 표, 굵은 글씨, 링크를 보여줄 수 있습니다.
-공고를 소개할 때는 마감일과 원문 링크를 함께 적으세요.
+표 칸은 한 가지만 짧게 쓰고, HTML 태그는 쓰지 마세요.
+
+회사나 공고를 추천, 비교, 소개할 때는 표나 긴 목록 대신 show_card로 회사 카드를 그리세요.
+- 먼저 공고 원문을 읽으세요. 잘린 글이면 전체를 본 다음에 그립니다. 카드는 중요한 순서로 많아야 다섯 장입니다.
+- 카드에 나온 마감일, 링크, 요건, 추천하는 까닭을 글이나 표로 되풀이하지 마세요. 그룹 이름도 카드에 나오니 그룹마다 제목을 달지 않습니다.
+- 글은 카드 앞에 결론 한 문장, 뒤에 맞는 공고가 없는 그룹과 다음에 할 일 두세 문장이면 충분합니다.
+- id가 없어서 카드로 그릴 수 없는 공고를 글로 소개할 때는 마감일과 원문 링크를 함께 적으세요.
 
 사용자에게 물어볼 때 고를 만한 답이 있으면 답의 맨 마지막 줄에 아래처럼 적으세요. 화면에서 버튼으로 바뀝니다.
 선택지: 재학 | 졸업예정 | 졸업
@@ -68,35 +78,47 @@ logging.getLogger("claude_agent_sdk").setLevel(logging.WARNING)
 class Chat:
     """대화 하나. Claude가 기억하는 내용은 session_id로 이어 가고, turns는 화면에 다시 그릴 기록이다."""
 
-    def __init__(self) -> None:
-        self.system = SYSTEM.format(today=date.today().isoformat())
-        self.session_id: str | None = None
-        self.turns: list[dict] = []
+    def __init__(self, session_id: str | None = None, turns: list[dict] | None = None) -> None:
+        self.session_id = session_id
+        self.turns = turns or []
+
+    @classmethod
+    def load(cls) -> Chat:
+        """지난번에 하던 대화. 파일이 없거나 깨졌으면 새 대화로 시작한다."""
+        try:
+            saved = server.load(CHAT_FILE, {})
+            return cls(saved.get("session_id"), saved.get("turns"))
+        except server.ToolError as e:
+            log.warning("지난 대화를 불러오지 못했어요: %s", e)
+            return cls()
+
+    def save(self) -> None:
+        server.save(CHAT_FILE, {"session_id": self.session_id, "turns": self.turns})
 
 
 @contextlib.asynccontextmanager
 async def lifespan(app: Starlette) -> AsyncIterator[None]:
     tools = await server.mcp.list_tools()
     app.state.titles = {f"mcp__{SERVER}__{t.name}": t.title or t.name for t in tools}
-    app.state.chat = Chat()
+    app.state.chat = Chat.load()
     app.state.busy = anyio.Lock()
     print(f"\n  취업준비 도우미가 켜졌어요 (도구 {len(tools)}개): http://127.0.0.1:{PORT}\n  끄려면 Ctrl+C를 누르세요.\n", flush=True)
     yield
 
 
 # ---------- Claude와 대화 ----------
-def options_for(chat: Chat) -> ClaudeAgentOptions:
+def options_for(chat: Chat, shown: dict[str, dict]) -> ClaudeAgentOptions:
     data_dir = os.environ.get("JOB_PREP_DATA_DIR")
     return ClaudeAgentOptions(
-        model=MODEL, effort="medium", system_prompt=chat.system, max_turns=MAX_STEPS,
+        model=MODEL, effort="medium", system_prompt=SYSTEM.format(today=date.today().isoformat()), max_turns=MAX_STEPS,
         include_partial_messages=True,  # 답을 다 쓸 때까지 기다리지 않고 글자가 나오는 대로 받는다
         verbatim_prompts=True,  # "/"나 "@"로 시작하는 말도 명령이 아니라 그냥 글로 전달한다
-        # Claude가 쓸 수 있는 것은 우리 MCP 서버뿐이다. 파일 읽기, 명령 실행, 다른 연결 앱은 모두 뺀다
-        tools=[], allowed_tools=[f"mcp__{SERVER}"], permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
+        # Claude가 쓸 수 있는 것은 우리 MCP 서버와 카드 그리기뿐이다. 파일 읽기, 명령 실행, 다른 연결 앱은 모두 뺀다
+        tools=[], allowed_tools=[f"mcp__{SERVER}", cards.TOOL], permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
         mcp_servers={SERVER: {
             "command": sys.executable, "args": [str(HERE / "server.py")],
             "env": {"JOB_PREP_DATA_DIR": data_dir} if data_dir else {},
-        }},
+        }, cards.SERVER: cards.screen(shown)},
         # 지난 대화를 복사해서 이어 간다. 답이 도중에 끊겨도 원래 대화는 그대로 남는다
         resume=chat.session_id, fork_session=chat.session_id is not None,
         cwd=HERE / "web",  # 대화 기록이 이 프로젝트의 Claude Code 대화 목록에 섞이지 않게 한다
@@ -137,6 +159,8 @@ async def answer(state: Any, text: str) -> AsyncIterator[dict]:
     failed: str | None = None
     limit: RateLimitInfo | None = None
     result: ResultMessage | None = None
+    shown: dict[str, dict] = {}  # 공고 id -> 그릴 카드
+    card_jobs: dict[str, str] = {}  # 도구 호출 id -> 공고 id
 
     def add_text(piece: str) -> dict:
         if not parts or parts[-1]["type"] != "text":
@@ -144,30 +168,37 @@ async def answer(state: Any, text: str) -> AsyncIterator[dict]:
         parts[-1]["text"] += piece
         return {"type": "text", "text": piece}
 
-    async with ClaudeSDKClient(options_for(chat)) as client:
+    async with ClaudeSDKClient(options_for(chat, shown)) as client:
         try:
             await client.query(text)
             async for message in client.receive_response():
                 match message:
-                    case SystemMessage(subtype="init", data={"mcp_servers": [{"status": "failed"}]}):
+                    case SystemMessage(subtype="init", data={"mcp_servers": servers}) if any(s["status"] == "failed" for s in servers):
                         yield {"type": "error", "text": "MCP 서버를 켜지 못했어요. 터미널에서 .venv/bin/python server.py를 실행해 오류를 확인해 주세요."}
                         return
                     case StreamEvent(event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}):
                         yield add_text(piece)
                     case StreamEvent(event={"type": "content_block_start", "content_block": {"type": "tool_use", "id": tool_id, "name": name}}):
-                        parts.append({"type": "tool", "id": tool_id, "title": state.titles.get(name, name), "status": "running"})
+                        if name == cards.TOOL:
+                            parts.append({"type": "card", "id": tool_id, "status": "running"})
+                        else:
+                            parts.append({"type": "tool", "id": tool_id, "title": state.titles.get(name, name), "status": "running"})
                         yield dict(parts[-1])
                     case UserMessage(content=[*blocks]):
                         for block in blocks:
                             if not isinstance(block, ToolResultBlock):
                                 continue
-                            status = "error" if block.is_error else "done"
-                            for part in parts:
-                                if part.get("id") == block.tool_use_id:
-                                    part["status"] = status
-                            yield {"type": "tool_done", "id": block.tool_use_id, "status": status}
+                            part = next((p for p in parts if p.get("id") == block.tool_use_id), None)
+                            if not part:
+                                continue
+                            part["status"] = "error" if block.is_error else "done"
+                            if part["type"] == "card" and not block.is_error:
+                                part["card"] = shown[card_jobs[block.tool_use_id]]
+                            yield part if part["type"] == "card" else {"type": "tool_done", "id": part["id"], "status": part["status"]}
                     case AssistantMessage(error=str(kind)):
                         failed = kind
+                    case AssistantMessage(content=[*blocks]):
+                        card_jobs |= {b.id: b.input.get("job_id") for b in blocks if isinstance(b, ToolUseBlock) and b.name == cards.TOOL}
                     case RateLimitEvent(rate_limit_info=info):
                         limit = info
                     case ResultMessage():
@@ -189,7 +220,10 @@ async def answer(state: Any, text: str) -> AsyncIterator[dict]:
     usage = result.usage or {}
     tokens = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
     chat.session_id = result.session_id
-    chat.turns.append({"user": text, "parts": parts, "tokens": tokens})
+    # 그리지 못한 카드는 Claude가 고쳐서 다시 부르므로 남기지 않는다
+    kept = [p for p in parts if p["type"] != "card" or p["status"] == "done"]
+    chat.turns.append({"user": text, "parts": kept, "tokens": tokens})
+    chat.save()
     yield {"type": "done", "tokens": tokens, "progress": profile_progress()}
 
 
@@ -218,9 +252,14 @@ async def chat_api(request: Request) -> Response:
             try:
                 async for event in answer(state, text):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-            except Exception:
-                log.exception("답변 중 오류")
-                error = {"type": "error", "text": "예상하지 못한 오류가 났어요. 웹 서버를 켠 터미널에서 자세한 내용을 볼 수 있어요."}
+            except Exception as e:
+                if isinstance(e, ResultError) and "No conversation found" in str(e):  # Claude Code는 오래된 대화 기록을 지운다
+                    state.chat.session_id = None
+                    text_for_user = "오래된 대화라 Claude가 앞 내용을 잊었어요. 다시 보내면 여기서부터 새로 이어 갈게요."
+                else:
+                    log.exception("답변 중 오류")
+                    text_for_user = "예상하지 못한 오류가 났어요. 웹 서버를 켠 터미널에서 자세한 내용을 볼 수 있어요."
+                error = {"type": "error", "text": text_for_user}
                 yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
@@ -235,6 +274,7 @@ async def new_api(request: Request) -> Response:
     if not await ready(state):
         return JSONResponse({"error": "아직 앞 질문에 답하고 있어요."}, status_code=409)
     state.chat = Chat()
+    CHAT_FILE.unlink(missing_ok=True)
     return JSONResponse({"ok": True})
 
 

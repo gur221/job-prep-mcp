@@ -84,7 +84,7 @@ def from_public(raw: dict) -> dict:
     required = job.get("qualification") or ""
     return {
         "source": PUBLIC, "id": str(job["id"]), "company": job["company"], "title": job["title"], "industry": "공공", "size": "공기업",
-        "region": job.get("region"), "career": job.get("career"), "hire_type": job.get("hire_type"), "degree": job.get("degree"),
+        "region": job.get("region"), "career": job.get("career"), "hire_type": job.get("hire_type"), "degree": job.get("degree"), "headcount": job.get("headcount"),
         "deadline": job.get("deadline"), "days_left": job.get("days_left"), "url": job["url"],
         "fields": [f.strip() for f in (job.get("field") or "").split(",")],
         "min_degree": m.DEGREES[min(needed)] if needed and "학력무관" not in degrees else None,
@@ -127,6 +127,11 @@ def load(source: str | None = None) -> tuple[list[dict], list[str]]:
         raise errors[0]
     # 민간은 글에 적힌 날이 지났어도 사이트에 남아 있으면 기간을 늘린 것일 수 있어서 빼지 않는다
     return [o for o in found if o["source"] == PRIVATE or (o["days_left"] or 0) >= 0], failed
+
+
+def find(job_id: str) -> dict | None:
+    """공고 하나. 공공은 숫자, 민간은 'daangn-…' 모양의 id다."""
+    return next((o for o in load(PUBLIC if job_id.isdigit() else PRIVATE)[0] if o["id"] == job_id), None)
 
 
 # ---------- 희망 직무와 얼마나 맞는지 ----------
@@ -272,7 +277,7 @@ def points(profile: dict, opening: dict, checks: list[dict], relevance: float) -
 
 # ---------- 보여줄 모양 ----------
 def brief(opening: dict) -> dict[str, Any]:
-    keys = ("id", "company", "title", "source", "industry", "size", "region", "career", "min_years", "hire_type", "degree",
+    keys = ("id", "company", "title", "source", "industry", "size", "region", "career", "min_years", "hire_type", "degree", "headcount",
             "deadline", "days_left", "url")
     return {k: opening[k] for k in keys if opening.get(k) is not None}
 

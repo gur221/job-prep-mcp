@@ -1,17 +1,17 @@
 // Claude의 답(마크다운)을 화면 요소로 바꾼다.
 // 공고 글 같은 외부 내용이 섞일 수 있어서 innerHTML을 쓰지 않고, 글자는 모두 글자로만 넣는다.
 
-const INLINE = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s][^*]*?)\*|\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|(https?:\/\/[^\s<>()|]+[^\s<>()|.,!?:;'"])/g;
+const INLINE = /`(?<code>[^`]+)`|(?<br><[bB][rR]\s*\/?>)|\*\*(?<bold>.+?)\*\*|\*(?<italic>[^*\s][^*]*?)\*|\[(?<label>[^\]]+)\]\((?<url>https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|(?<bare>https?:\/\/[^\s<>()|]+[^\s<>()|.,!?:;'"])/g;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const SPECIAL = /^(#{1,6}\s|```|>\s?|\s*([-*+]|\d+[.)])\s|(-{3,}|\*{3,})\s*$)/;
 
-function el(tag, ...children) {
+export function el(tag, ...children) {
   const node = document.createElement(tag);
   node.append(...children);
   return node;
 }
 
-function link(url, ...children) {
+export function link(url, ...children) {
   const node = el("a", ...children);
   node.href = url;
   node.target = "_blank";
@@ -24,11 +24,13 @@ function inline(text) {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     out.push(text.slice(last, m.index));
-    if (m[1]) out.push(el("code", m[1]));
-    else if (m[2]) out.push(el("strong", ...inline(m[2])));
-    else if (m[3]) out.push(el("em", ...inline(m[3])));
-    else if (m[4]) out.push(link(m[5], ...inline(m[4])));
-    else out.push(link(m[6], m[6]));
+    const { code, br, bold, italic, label, url, bare } = m.groups;
+    if (code) out.push(el("code", code));
+    else if (br) out.push(el("br")); // 표 칸 안에서 줄을 바꿀 때 Claude가 쓰는 태그. 다른 태그는 글자로 둔다
+    else if (bold) out.push(el("strong", ...inline(bold)));
+    else if (italic) out.push(el("em", ...inline(italic)));
+    else if (label) out.push(link(url, ...inline(label)));
+    else out.push(link(bare, bare));
     last = m.index + m[0].length;
   }
   out.push(text.slice(last));

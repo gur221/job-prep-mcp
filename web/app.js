@@ -1,3 +1,4 @@
+import { drawCard, drawCompare } from "./cards.js";
 import { render } from "./markdown.js";
 
 const $ = (id) => document.getElementById(id);
@@ -28,6 +29,9 @@ class Answer {
     this.tools = new Map();
     this.block = null; // 지금 글자가 붙고 있는 덩어리
     this.choices = null; // 마지막 줄에 적힌 선택지
+    this.cards = new Map(); // 회사 카드. 그리는 중이면 card가 없다
+    this.compare = null;
+    this.scrolled = null; // 카드를 보여주려고 옮긴 위치
     this.waiting = add(this.root, "waiting", "생각하는 중");
   }
 
@@ -53,6 +57,43 @@ class Answer {
     });
   }
 
+  card({ id, status, card }) {
+    this.flush();
+    this.choices = null;
+    const entry = this.cards.get(id) ?? { node: null };
+    this.cards.set(id, entry);
+    if (status === "running") {
+      follow(() => {
+        entry.node = add(this.root, "card loading", "회사 카드를 그리는 중");
+        this.root.append(this.waiting);
+      });
+      return;
+    }
+    if (status === "error") {
+      entry.node?.remove();
+      this.cards.delete(id);
+      return;
+    }
+    const node = drawCard(card, ask);
+    if (entry.node) entry.node.replaceWith(node);
+    else this.waiting.before(node);
+    Object.assign(entry, { node, card });
+    this.arrange();
+  }
+
+  // 카드가 두 장부터는 맨 앞에 비교 그래프를 붙이고, 읽기 시작할 곳이 보이게 한다. 사용자가 화면을 움직였으면 그대로 둔다
+  arrange() {
+    const drawn = [...this.cards.values()].filter((entry) => entry.card);
+    const untouched = this.scrolled === null || Math.abs(log.scrollTop - this.scrolled) < 4;
+    this.compare?.remove();
+    this.compare = drawn.length > 1 ? drawCompare(drawn) : null;
+    if (this.compare) drawn[0].node.before(this.compare);
+    if (untouched) {
+      (this.compare ?? drawn[0].node).scrollIntoView({ block: "start" });
+      this.scrolled = log.scrollTop;
+    }
+  }
+
   flush() {
     if (this.block) {
       cancelAnimationFrame(this.block.frame);
@@ -65,6 +106,7 @@ class Answer {
     this.flush();
     this.waiting.remove();
     for (const node of this.tools.values()) if (node.classList.contains("running")) node.className = "tool error";
+    for (const { node, card } of this.cards.values()) if (!card) node.remove();
     clearChoices();
     follow(() => {
       if (this.choices) showChoices(this.root, this.choices[2].split("|"), Boolean(this.choices[1]));
@@ -82,6 +124,7 @@ class Answer {
   handle(event) {
     if (event.type === "text") this.text(event.text);
     else if (event.type === "tool") this.tool(event);
+    else if (event.type === "card") this.card(event);
     else if (event.type === "tool_done") this.tools.get(event.id).className = `tool ${event.status}`;
     else if (event.type === "error") this.error(event.text);
     else if (event.type === "done") this.finish(usageNote(event));
