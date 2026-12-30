@@ -3,6 +3,9 @@ data/profile.json
 data/applications.json
 data/*.tmp
 
+# 인증키: 절대 올리지 않는다
+.env
+
 # Python
 .venv/
 __pycache__/
