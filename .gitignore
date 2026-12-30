@@ -1,0 +1,12 @@
+# 개인 정보: 내 스펙과 지원 이력은 올리지 않는다
+data/profile.json
+data/applications.json
+data/*.tmp
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store

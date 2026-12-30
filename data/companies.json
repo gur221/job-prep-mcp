@@ -1,0 +1,529 @@
+{
+  "notice": "연습용으로 만든 가상의 회사와 합격자 사례입니다. 실제 채용 정보가 아닙니다.",
+  "companies": [
+    {
+      "name": "샘플뱅크", "industry": "금융", "size": "대기업", "region": "서울",
+      "intro": "전국 지점을 둔 시중은행 콘셉트의 가상 회사",
+      "positions": [
+        {
+          "job": "개인금융", "job_group": "금융", "level": 4,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "어학", "any_of": {"TOEIC": 800, "OPIc": "IM3"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["AFPK", "투자자산운용사", "은행텔러"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "학점", "min": 3.7}
+          ],
+          "accepted": [
+            {"major": "경제학", "gpa": 3.9, "languages": {"TOEIC": 880}, "certificates": ["AFPK", "투자자산운용사"], "experience": "은행 체험형 인턴 2개월"},
+            {"major": "경영학", "gpa": 3.7, "languages": {"OPIc": "IH"}, "certificates": ["은행텔러"], "experience": "금융 동아리 회장"}
+          ]
+        },
+        {
+          "job": "백엔드 개발", "job_group": "개발", "level": 4,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "전공", "any_of": ["컴퓨터", "소프트웨어", "정보통신", "전산", "인공지능", "데이터"]},
+            {"type": "기술", "any_of": ["Java", "Kotlin"], "min_count": 1},
+            {"type": "자격증", "any_of": ["정보처리기사"]}
+          ],
+          "preferred": [
+            {"type": "어학", "any_of": {"TOEIC": 750, "OPIc": "IM2"}},
+            {"type": "자격증", "any_of": ["SQLD"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "컴퓨터공학", "gpa": 3.8, "languages": {"TOEIC": 820}, "certificates": ["정보처리기사", "SQLD"], "experience": "금융 IT 인턴 6개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플페이", "industry": "핀테크", "size": "중견기업", "region": "서울",
+      "intro": "간편결제 서비스를 운영하는 가상 회사",
+      "positions": [
+        {
+          "job": "백엔드 개발", "job_group": "개발", "level": 4,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "기술", "any_of": ["Java", "Kotlin", "Spring"], "min_count": 2},
+            {"type": "경험", "kinds": ["프로젝트", "인턴"], "min_count": 2}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["AWS", "Docker", "Redis"], "min_count": 2},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "자격증", "any_of": ["정보처리기사"]}
+          ],
+          "accepted": [
+            {"major": "소프트웨어학", "gpa": 3.6, "languages": {}, "certificates": ["정보처리기사"], "experience": "결제 API 팀 프로젝트, 스타트업 인턴 3개월"},
+            {"major": "전자공학", "gpa": 3.4, "languages": {"OPIc": "IH"}, "certificates": [], "experience": "부트캠프 수료, 배포한 서비스 2개"}
+          ]
+        },
+        {
+          "job": "데이터 분석", "job_group": "데이터", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "기술", "any_of": ["SQL"], "min_count": 1},
+            {"type": "기술", "any_of": ["Python", "R"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["ADsP", "SQLD"]},
+            {"type": "경험", "kinds": ["프로젝트", "인턴"], "min_count": 1},
+            {"type": "전공", "any_of": ["통계", "수학", "산업공학", "컴퓨터", "데이터", "소프트웨어"]}
+          ],
+          "accepted": [
+            {"major": "통계학", "gpa": 3.8, "languages": {"TOEIC": 830}, "certificates": ["ADsP", "SQLD"], "experience": "공모전 수상 1회, 분석 프로젝트 2건"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플커머스", "industry": "이커머스", "size": "대기업", "region": "서울",
+      "intro": "종합 온라인 쇼핑몰을 운영하는 가상 회사",
+      "positions": [
+        {
+          "job": "백엔드 개발", "job_group": "개발", "level": 5,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "전공", "any_of": ["컴퓨터", "소프트웨어", "정보통신", "전산", "인공지능", "데이터"]},
+            {"type": "기술", "any_of": ["Java", "Kotlin", "Spring"], "min_count": 2},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["AWS", "Kafka", "Docker"], "min_count": 2},
+            {"type": "학점", "min": 3.8},
+            {"type": "경험", "kinds": ["수상"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "컴퓨터공학", "gpa": 4.1, "languages": {"TOEIC": 900}, "certificates": ["정보처리기사"], "experience": "대기업 개발 인턴 6개월, 해커톤 수상"}
+          ]
+        },
+        {
+          "job": "디지털 마케팅", "job_group": "마케팅", "level": 4,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "경험", "kinds": ["인턴", "대외활동"], "min_count": 2},
+            {"type": "어학", "any_of": {"TOEIC": 800, "OPIc": "IH"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["구글애널리틱스", "검색광고마케터 1급"]},
+            {"type": "기술", "any_of": ["SQL", "Excel"], "min_count": 1},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "경영학", "gpa": 3.8, "languages": {"TOEIC": 870}, "certificates": ["구글애널리틱스"], "experience": "광고대행사 인턴 4개월, 마케팅 학회"}
+          ]
+        },
+        {
+          "job": "UI/UX 디자인", "job_group": "디자인", "level": 4,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "기술", "any_of": ["Figma"], "min_count": 1},
+            {"type": "경험", "kinds": ["프로젝트", "인턴"], "min_count": 2}
+          ],
+          "preferred": [
+            {"type": "전공", "any_of": ["디자인", "시각", "산업디자인", "미디어"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "경험", "kinds": ["수상"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "시각디자인", "gpa": 3.9, "languages": {}, "certificates": ["GTQ 1급"], "experience": "앱 리디자인 포트폴리오 3건, 디자인 인턴 3개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플마켓", "industry": "이커머스", "size": "스타트업", "region": "서울",
+      "intro": "동네 중고거래 앱을 만드는 가상 회사",
+      "positions": [
+        {
+          "job": "프론트엔드 개발", "job_group": "개발", "level": 2,
+          "required": [
+            {"type": "기술", "any_of": ["React", "Vue"], "min_count": 1},
+            {"type": "경험", "kinds": ["프로젝트"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["TypeScript", "Next.js"], "min_count": 1},
+            {"type": "경험", "kinds": ["프로젝트", "인턴"], "min_count": 2}
+          ],
+          "accepted": [
+            {"major": "정보통신공학", "gpa": 3.3, "languages": {}, "certificates": [], "experience": "개인 프로젝트 2건 배포"}
+          ]
+        },
+        {
+          "job": "콘텐츠 마케팅", "job_group": "마케팅", "level": 2,
+          "required": [
+            {"type": "경험", "kinds": ["대외활동", "프로젝트", "인턴"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["Photoshop", "Figma", "Canva"], "min_count": 1},
+            {"type": "자격증", "any_of": ["검색광고마케터 1급", "GTQ 1급"]}
+          ],
+          "accepted": [
+            {"major": "미디어커뮤니케이션학", "gpa": 3.4, "languages": {"TOEIC": 720}, "certificates": [], "experience": "서포터즈 2회, 개인 SNS 채널 운영"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플솔루션", "industry": "IT서비스", "size": "중소기업", "region": "경기",
+      "intro": "기업용 업무 시스템을 만드는 가상 회사",
+      "positions": [
+        {
+          "job": "백엔드 개발", "job_group": "개발", "level": 2,
+          "required": [
+            {"type": "학력", "min": "전문학사"},
+            {"type": "기술", "any_of": ["Java", "Python", "C#"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["정보처리기사", "정보처리산업기사"]},
+            {"type": "경험", "kinds": ["프로젝트"], "min_count": 1},
+            {"type": "전공", "any_of": ["컴퓨터", "소프트웨어", "정보통신", "전산", "인공지능", "데이터"]}
+          ],
+          "accepted": [
+            {"major": "컴퓨터정보학", "gpa": 3.5, "languages": {}, "certificates": ["정보처리산업기사"], "experience": "졸업 작품 웹 서비스"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플시스템즈", "industry": "IT서비스", "size": "중견기업", "region": "서울",
+      "intro": "공공·금융 시스템을 구축하는 가상 회사",
+      "positions": [
+        {
+          "job": "백엔드 개발", "job_group": "개발", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "자격증", "any_of": ["정보처리기사"]},
+            {"type": "기술", "any_of": ["Java"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["SQLD"]},
+            {"type": "어학", "any_of": {"TOEIC": 700, "OPIc": "IM2"}},
+            {"type": "경험", "kinds": ["프로젝트"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "소프트웨어학", "gpa": 3.5, "languages": {"TOEIC": 760}, "certificates": ["정보처리기사"], "experience": "국비 교육 6개월, 팀 프로젝트 2건"}
+          ]
+        },
+        {
+          "job": "인사", "job_group": "경영지원", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "어학", "any_of": {"TOEIC": 700, "OPIc": "IM2"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["컴퓨터활용능력 1급"]},
+            {"type": "전공", "any_of": ["경영", "심리", "행정", "법"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "심리학", "gpa": 3.7, "languages": {"TOEIC": 810}, "certificates": ["컴퓨터활용능력 1급"], "experience": "인사팀 사무보조 인턴 3개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플데이터", "industry": "IT서비스", "size": "스타트업", "region": "서울",
+      "intro": "매장 매출 분석 서비스를 만드는 가상 회사",
+      "positions": [
+        {
+          "job": "데이터 분석", "job_group": "데이터", "level": 2,
+          "required": [
+            {"type": "기술", "any_of": ["Python", "R", "SQL"], "min_count": 1},
+            {"type": "경험", "kinds": ["프로젝트", "인턴"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["ADsP", "SQLD"]},
+            {"type": "기술", "any_of": ["Tableau", "Power BI"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "산업공학", "gpa": 3.4, "languages": {}, "certificates": ["ADsP"], "experience": "공공데이터 분석 프로젝트 1건"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플전자", "industry": "제조", "size": "대기업", "region": "경기",
+      "intro": "가전과 반도체를 만드는 가상 회사",
+      "positions": [
+        {
+          "job": "품질관리", "job_group": "생산·품질", "level": 5,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "전공", "any_of": ["기계", "산업공학", "전자", "전기", "화학", "신소재", "재료"]},
+            {"type": "학점", "min": 3.5},
+            {"type": "어학", "any_of": {"TOEIC": 800, "OPIc": "IM3"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["품질경영기사", "산업안전기사"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "자격증", "any_of": ["6시그마 GB"]}
+          ],
+          "accepted": [
+            {"major": "신소재공학", "gpa": 4.0, "languages": {"OPIc": "IH"}, "certificates": ["품질경영기사"], "experience": "제조사 품질 인턴 2개월"}
+          ]
+        },
+        {
+          "job": "해외영업", "job_group": "영업", "level": 5,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "어학", "any_of": {"TOEIC": 900, "OPIc": "IH"}},
+            {"type": "경험", "kinds": ["인턴", "대외활동"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "어학", "any_of": {"HSK": 5, "JLPT": "N2"}},
+            {"type": "자격증", "any_of": ["국제무역사 1급", "무역영어 1급"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "국제통상학", "gpa": 3.9, "languages": {"TOEIC": 955, "HSK": 5}, "certificates": ["국제무역사 1급"], "experience": "해외 교환학생, 무역 인턴 3개월"}
+          ]
+        },
+        {
+          "job": "데이터 분석", "job_group": "데이터", "level": 5,
+          "required": [
+            {"type": "학력", "min": "석사"},
+            {"type": "전공", "any_of": ["통계", "수학", "산업공학", "컴퓨터", "데이터", "소프트웨어"]},
+            {"type": "기술", "any_of": ["Python", "R"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "경험", "kinds": ["수상"], "min_count": 1},
+            {"type": "기술", "any_of": ["SQL", "Spark"], "min_count": 2}
+          ],
+          "accepted": [
+            {"major": "통계학 석사", "gpa": 4.2, "languages": {"TOEIC": 890}, "certificates": ["ADP"], "experience": "제조 데이터 논문 1편"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플정밀", "industry": "제조", "size": "중소기업", "region": "충남",
+      "intro": "자동차용 정밀 부품을 만드는 가상 회사",
+      "positions": [
+        {
+          "job": "품질관리", "job_group": "생산·품질", "level": 2,
+          "required": [
+            {"type": "학력", "min": "전문학사"},
+            {"type": "전공", "any_of": ["기계", "산업공학", "전자", "전기", "화학", "신소재", "재료"]}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["품질경영기사", "품질경영산업기사"]},
+            {"type": "기술", "any_of": ["Excel", "CAD"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "기계공학", "gpa": 3.2, "languages": {}, "certificates": ["품질경영산업기사"], "experience": "공장 현장실습 2개월"}
+          ]
+        },
+        {
+          "job": "생산관리", "job_group": "생산·품질", "level": 2,
+          "required": [
+            {"type": "학력", "min": "전문학사"},
+            {"type": "기술", "any_of": ["Excel"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "전공", "any_of": ["기계", "산업공학", "전자", "전기", "화학", "신소재", "재료"]},
+            {"type": "자격증", "any_of": ["컴퓨터활용능력 1급", "컴퓨터활용능력 2급"]}
+          ],
+          "accepted": [
+            {"major": "산업공학", "gpa": 3.1, "languages": {}, "certificates": ["컴퓨터활용능력 2급"], "experience": "물류센터 아르바이트 1년"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플모빌리티", "industry": "제조", "size": "중견기업", "region": "울산",
+      "intro": "전기차 부품을 수출하는 가상 회사",
+      "positions": [
+        {
+          "job": "생산관리", "job_group": "생산·품질", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "전공", "any_of": ["기계", "산업공학", "전자", "전기", "화학", "신소재", "재료"]},
+            {"type": "어학", "any_of": {"TOEIC": 650, "OPIc": "IM1"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["품질경영기사", "물류관리사"]},
+            {"type": "학점", "min": 3.5},
+            {"type": "기술", "any_of": ["Excel", "SAP"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "산업공학", "gpa": 3.6, "languages": {"TOEIC": 740}, "certificates": ["물류관리사"], "experience": "생산관리 현장실습 2개월"}
+          ]
+        },
+        {
+          "job": "해외영업", "job_group": "영업", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "어학", "any_of": {"TOEIC": 800, "OPIc": "IH"}}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["무역영어 1급", "국제무역사 1급"]},
+            {"type": "경험", "kinds": ["인턴", "대외활동"], "min_count": 1},
+            {"type": "어학", "any_of": {"HSK": 4, "JLPT": "N2"}}
+          ],
+          "accepted": [
+            {"major": "영어영문학", "gpa": 3.7, "languages": {"TOEIC": 900}, "certificates": ["무역영어 1급"], "experience": "무역 실무 교육 수료"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플푸드", "industry": "식품", "size": "중견기업", "region": "서울",
+      "intro": "간편식을 만들고 유통하는 가상 회사",
+      "positions": [
+        {
+          "job": "콘텐츠 마케팅", "job_group": "마케팅", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "경험", "kinds": ["대외활동", "인턴"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["Photoshop", "Premiere Pro"], "min_count": 1},
+            {"type": "어학", "any_of": {"TOEIC": 700, "OPIc": "IM2"}},
+            {"type": "경험", "kinds": ["수상"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "식품영양학", "gpa": 3.6, "languages": {"TOEIC": 780}, "certificates": [], "experience": "식품 서포터즈, 콘텐츠 공모전 수상"}
+          ]
+        },
+        {
+          "job": "국내영업", "job_group": "영업", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["유통관리사 2급"]},
+            {"type": "경험", "kinds": ["인턴", "아르바이트"], "min_count": 1},
+            {"type": "어학", "any_of": {"TOEIC": 700, "OPIc": "IM2"}}
+          ],
+          "accepted": [
+            {"major": "경영학", "gpa": 3.4, "languages": {"TOEIC": 750}, "certificates": ["유통관리사 2급"], "experience": "매장 관리 아르바이트 1년"}
+          ]
+        },
+        {
+          "job": "회계", "job_group": "경영지원", "level": 3,
+          "required": [
+            {"type": "학력", "min": "학사"},
+            {"type": "전공", "any_of": ["경영", "경제", "회계", "세무", "무역"]},
+            {"type": "자격증", "any_of": ["전산세무 2급", "재경관리사"]}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["Excel", "SAP"], "min_count": 1},
+            {"type": "어학", "any_of": {"TOEIC": 700, "OPIc": "IM2"}},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1}
+          ],
+          "accepted": [
+            {"major": "회계학", "gpa": 3.8, "languages": {"TOEIC": 800}, "certificates": ["재경관리사"], "experience": "세무법인 인턴 2개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플공사", "industry": "공공", "size": "공기업", "region": "대전",
+      "intro": "지역 기반 시설을 관리하는 가상 공기업",
+      "positions": [
+        {
+          "job": "회계", "job_group": "경영지원", "level": 4,
+          "required": [
+            {"type": "어학", "any_of": {"TOEIC": 750, "OPIc": "IM3"}},
+            {"type": "자격증", "any_of": ["컴퓨터활용능력 1급"]},
+            {"type": "자격증", "any_of": ["전산세무 2급", "재경관리사"]}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["한국사능력검정시험 1급"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "자격증", "any_of": ["전산세무 1급"]}
+          ],
+          "accepted": [
+            {"major": "세무학", "gpa": 3.7, "languages": {"TOEIC": 850}, "certificates": ["재경관리사", "한국사능력검정시험 1급", "컴퓨터활용능력 1급"], "experience": "공공기관 체험형 인턴 4개월"}
+          ]
+        },
+        {
+          "job": "인사", "job_group": "경영지원", "level": 4,
+          "required": [
+            {"type": "어학", "any_of": {"TOEIC": 750, "OPIc": "IM3"}},
+            {"type": "자격증", "any_of": ["컴퓨터활용능력 1급"]}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["한국사능력검정시험 1급"]},
+            {"type": "경험", "kinds": ["인턴"], "min_count": 1},
+            {"type": "자격증", "any_of": ["공인노무사", "사회조사분석사 2급"]}
+          ],
+          "accepted": [
+            {"major": "행정학", "gpa": 3.8, "languages": {"TOEIC": 870}, "certificates": ["한국사능력검정시험 1급", "컴퓨터활용능력 1급"], "experience": "공공기관 체험형 인턴 3개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플저축은행", "industry": "금융", "size": "중소기업", "region": "부산",
+      "intro": "부산·경남 지역에서 영업하는 가상 금융사",
+      "positions": [
+        {
+          "job": "개인금융", "job_group": "금융", "level": 2,
+          "required": [
+            {"type": "학력", "min": "전문학사"}
+          ],
+          "preferred": [
+            {"type": "자격증", "any_of": ["은행텔러", "AFPK"]},
+            {"type": "전공", "any_of": ["경영", "경제", "회계", "세무", "무역"]},
+            {"type": "자격증", "any_of": ["컴퓨터활용능력 1급", "컴퓨터활용능력 2급"]}
+          ],
+          "accepted": [
+            {"major": "금융학", "gpa": 3.4, "languages": {"TOEIC": 680}, "certificates": ["은행텔러"], "experience": "고객 응대 아르바이트 6개월"}
+          ]
+        },
+        {
+          "job": "회계", "job_group": "경영지원", "level": 2,
+          "required": [
+            {"type": "학력", "min": "전문학사"},
+            {"type": "자격증", "any_of": ["전산회계 1급", "전산세무 2급", "재경관리사"]}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["Excel"], "min_count": 1},
+            {"type": "전공", "any_of": ["경영", "경제", "회계", "세무", "무역"]}
+          ],
+          "accepted": [
+            {"major": "회계학", "gpa": 3.3, "languages": {}, "certificates": ["전산회계 1급"], "experience": "회계사무소 아르바이트 3개월"}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "샘플디자인랩", "industry": "디자인", "size": "스타트업", "region": "서울",
+      "intro": "브랜드와 앱 디자인을 대행하는 가상 회사",
+      "positions": [
+        {
+          "job": "UI/UX 디자인", "job_group": "디자인", "level": 2,
+          "required": [
+            {"type": "기술", "any_of": ["Figma"], "min_count": 1},
+            {"type": "경험", "kinds": ["프로젝트"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "기술", "any_of": ["Photoshop", "Illustrator"], "min_count": 1},
+            {"type": "전공", "any_of": ["디자인", "시각", "산업디자인", "미디어"]}
+          ],
+          "accepted": [
+            {"major": "산업디자인", "gpa": 3.3, "languages": {}, "certificates": [], "experience": "앱 화면 설계 포트폴리오 2건"}
+          ]
+        },
+        {
+          "job": "콘텐츠 마케팅", "job_group": "마케팅", "level": 1,
+          "required": [
+            {"type": "기술", "any_of": ["Photoshop", "Canva", "Premiere Pro"], "min_count": 1}
+          ],
+          "preferred": [
+            {"type": "경험", "kinds": ["대외활동", "프로젝트"], "min_count": 1},
+            {"type": "자격증", "any_of": ["GTQ 1급", "GTQ 2급"]}
+          ],
+          "accepted": [
+            {"major": "국어국문학", "gpa": 3.2, "languages": {}, "certificates": [], "experience": "블로그 운영 1년"}
+          ]
+        }
+      ]
+    }
+  ]
+}

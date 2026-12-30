@@ -1,0 +1,395 @@
+"""취업준비 MCP 서버.
+
+내 스펙과 지원 이력을 이 컴퓨터의 JSON 파일에 저장하고, 회사 요구 스펙과 비교해
+Claude가 추천과 분석에 쓸 수 있게 돌려준다. 비교 규칙은 matching.py에 있다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+from datetime import date
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
+
+import matching as m
+
+DATA_DIR = Path(os.environ.get("JOB_PREP_DATA_DIR", Path(__file__).parent / "data"))
+COMPANIES_FILE = Path(__file__).parent / "data" / "companies.json"
+PROFILE_FILE = DATA_DIR / "profile.json"
+APPLICATIONS_FILE = DATA_DIR / "applications.json"
+
+# Claude가 도구를 동시에 여러 개 불러도 저장 내용이 서로 덮어쓰이지 않게 한다
+LOCK = threading.Lock()
+
+Degree = Literal["고졸", "전문학사", "학사", "석사", "박사"]
+Status = Literal["재학", "휴학", "졸업예정", "졸업", "재직", "퇴사"]
+Size = Literal["대기업", "중견기업", "중소기업", "스타트업", "공기업", "외국계", "기타"]
+Stage = Literal["지원완료", "서류합격", "면접진행", "최종합격", "서류탈락", "면접탈락", "최종탈락"]
+
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+mcp = MCPServer(
+    "job-prep",
+    title="취업준비 도우미",
+    instructions=(
+        "사용자의 취업 준비를 돕는 도구입니다. 스펙이나 지원 결과를 들으면 저장하고, 추천이나 분석 전에는 "
+        "저장된 정보를 사용하세요. 사용자가 말하지 않은 스펙, 날짜, 결과를 추측해서 저장하지 마세요. "
+        "상태가 '미입력'인 항목은 부족한 게 아니라 아직 모르는 것이니 사용자에게 물어보세요. "
+        "회사와 합격자 데이터는 연습용 가상 샘플이므로, 답할 때 실제 채용 정보가 아니라고 알려주세요. "
+        "데이터에 없는 회사의 요구 스펙이나 합격자 정보를 지어내지 마세요."
+    ),
+)
+
+
+class Experience(BaseModel):
+    kind: Literal["인턴", "프로젝트", "대외활동", "수상", "아르바이트", "봉사", "경력", "기타"]
+    title: str = Field(description="경험 이름. 예: 쇼핑몰 백엔드 팀 프로젝트")
+    detail: str | None = Field(default=None, description="기간, 역할, 성과")
+
+
+# ---------- 파일 읽고 쓰기 ----------
+def load(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except json.JSONDecodeError as e:
+        raise ToolError(f"{path.name} 파일 형식이 깨져서 읽을 수 없어요 ({e.lineno}번째 줄). 파일을 고친 뒤 다시 시도해 주세요.")
+
+
+def save(path: Path, data: Any) -> None:
+    """임시 파일에 다 쓴 다음 바꿔치기해서, 도중에 꺼져도 기존 파일이 깨지지 않게 한다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def load_profile() -> dict:
+    profile = load(PROFILE_FILE, {})
+    if not profile:
+        raise ToolError("저장된 스펙이 없어요. 사용자에게 전공, 학력, 자격증 등을 물어본 뒤 save_profile로 먼저 저장해 주세요.")
+    return profile
+
+
+def load_companies() -> dict:
+    data = load(COMPANIES_FILE, None)
+    if data is None:
+        raise ToolError("data/companies.json 파일이 없어요.")
+    return data
+
+
+def find_company(name: str) -> dict | None:
+    key = m.normalize_company(name)
+    return next((c for c in load_companies()["companies"] if m.normalize_company(c["name"]) == key), None)
+
+
+def pick_positions(name: str, job: str | None) -> tuple[dict, list[dict]]:
+    company = find_company(name)
+    if company is None:
+        names = ", ".join(c["name"] for c in load_companies()["companies"])
+        raise ToolError(f"'{name}'의 데이터가 없어요. 내용을 지어내지 말고 없다고 알려주세요. 조회 가능한 회사: {names}")
+    positions = company["positions"]
+    if job:
+        positions = [p for p in positions if m.overlaps(job, p["job"]) or m.overlaps(job, p["job_group"])]
+        if not positions:
+            jobs = ", ".join(p["job"] for p in company["positions"])
+            raise ToolError(f"{company['name']}에는 '{job}' 직무 데이터가 없어요. 있는 직무: {jobs}")
+    return company, positions
+
+
+# ---------- 내 정보 ----------
+PROFILE_FIELDS = {
+    "degree": "학력", "major": "전공", "gpa": "학점", "languages": "어학",
+    "certificates": "자격증", "experiences": "경험", "skills": "기술", "desired_jobs": "희망 직무",
+}
+
+
+def blank_fields(profile: dict) -> list[str]:
+    return [label for key, label in PROFILE_FIELDS.items() if profile.get(key) is None]
+
+
+def merge(old: list | None, new: list, key) -> list:
+    """이미 있는 항목은 새 내용으로 바꾸고, 없으면 뒤에 붙인다."""
+    merged = {key(x): x for x in old or []}
+    merged.update({key(x): x for x in new})
+    return list(merged.values())
+
+
+@mcp.tool(title="내 스펙 저장", annotations=WRITE)
+def save_profile(
+    degree: Annotated[Degree | None, Field(description="최종 학력. 재학·졸업예정이면 취득할 학위")] = None,
+    status: Annotated[Status | None, Field(description="현재 상태")] = None,
+    major: Annotated[str | None, Field(description="전공. 복수전공은 '경영학, 통계학'처럼 함께")] = None,
+    gpa: Annotated[float | None, Field(gt=0, description="학점")] = None,
+    gpa_scale: Annotated[Literal[4.0, 4.3, 4.5, 100] | None, Field(description="학점 만점 기준. 모르면 비워두면 4.5로 봄")] = None,
+    languages: Annotated[dict[str, str | int] | None, Field(description=f"어학 성적. 시험 이름은 {', '.join(m.TESTS)}만 가능. 예: {{'TOEIC': 820, 'OPIc': 'IH'}}")] = None,
+    certificates: Annotated[list[str] | None, Field(description="최종 취득한 자격증의 정식 이름만. 필기만 합격한 것은 situation에 적기")] = None,
+    experiences: Annotated[list[Experience] | None, Field(description="인턴, 프로젝트, 대외활동 등")] = None,
+    skills: Annotated[list[str] | None, Field(description="다룰 줄 아는 기술. 예: Python, Excel, Figma")] = None,
+    desired_jobs: Annotated[list[str] | None, Field(description="희망 직무. 예: 백엔드 개발")] = None,
+    desired_regions: Annotated[list[str] | None, Field(description="희망 지역. 예: 서울")] = None,
+    situation: Annotated[str | None, Field(description="그 밖의 상황 메모. 예: 내년 2월 졸업, 정보처리기사 필기 합격")] = None,
+    replace_lists: Annotated[bool, Field(description="True면 이번에 넘긴 목록(어학, 자격증 등)으로 통째로 교체. 항목을 지울 때 사용")] = False,
+) -> dict[str, Any]:
+    """사용자의 스펙과 상황을 저장하거나 수정한다.
+
+    바뀐 항목만 넘기면 되고, 넘기지 않은 항목은 그대로 유지된다. 목록 항목은 기존 목록에 추가된다.
+    사용자가 '없다'고 말한 항목은 빈 목록([] 또는 {})으로 저장하고, 말하지 않은 항목은 넘기지 않는다.
+    """
+    given = {
+        "degree": degree, "status": status, "major": major, "gpa": gpa, "gpa_scale": gpa_scale,
+        "situation": situation,
+    }
+    lists = {
+        "certificates": (certificates, m.normalize),
+        "skills": (skills, m.normalize),
+        "desired_jobs": (desired_jobs, m.normalize),
+        "desired_regions": (desired_regions, m.normalize),
+        "experiences": ([e.model_dump(exclude_none=True) for e in experiences] if experiences is not None else None,
+                        lambda e: m.normalize(e["title"])),
+    }
+    given = {k: v for k, v in given.items() if v is not None}
+    if not given and languages is None and all(v is None for v, _ in lists.values()):
+        raise ToolError("저장할 내용이 없어요. 바꿀 항목을 하나 이상 넘겨 주세요.")
+
+    if languages is not None:
+        names = {m.normalize(t): t for t in m.TESTS}
+        languages = {names.get(m.normalize(t), t): s for t, s in languages.items()}
+        try:
+            for test, score in languages.items():
+                m.language_rank(test, score)
+        except ValueError as e:
+            raise ToolError(str(e))
+
+    with LOCK:
+        profile = load(PROFILE_FILE, {})
+        profile.update(given)
+        if profile.get("gpa") is not None:
+            profile.setdefault("gpa_scale", 4.5)
+            if profile["gpa"] > profile["gpa_scale"]:
+                raise ToolError(f"학점 {profile['gpa']}이 만점 {profile['gpa_scale']}보다 커요. gpa_scale을 함께 확인해 주세요.")
+        if languages is not None:
+            profile["languages"] = languages if replace_lists else {**(profile.get("languages") or {}), **languages}
+        for name, (value, key) in lists.items():
+            if value is not None:
+                profile[name] = merge(None if replace_lists else profile.get(name), value, key)
+        profile["updated"] = date.today().isoformat()
+        save(PROFILE_FILE, profile)
+    return {"profile": profile, "not_entered": blank_fields(profile)}
+
+
+@mcp.tool(title="내 스펙 보기", annotations=READ)
+def get_profile() -> dict[str, Any]:
+    """저장된 스펙과 아직 입력하지 않은 항목을 보여준다."""
+    profile = load(PROFILE_FILE, {})
+    return {"profile": profile, "not_entered": blank_fields(profile)}
+
+
+# ---------- 지원 이력 ----------
+@mcp.tool(title="지원 이력 저장", annotations=WRITE)
+def save_application(
+    company: Annotated[str, Field(min_length=1, description="회사 이름")],
+    job: Annotated[str | None, Field(description="지원 직무. 새로 추가할 때는 필수")] = None,
+    stage: Annotated[Stage | None, Field(description="지금까지의 결과. 새로 추가할 때 비우면 '지원완료'")] = None,
+    applied_date: Annotated[date | None, Field(description="지원한 날짜(YYYY-MM-DD). 사용자가 말하지 않았으면 비우기")] = None,
+    industry: Annotated[str | None, Field(description="업종. 예: IT서비스, 이커머스, 금융, 제조, 공공")] = None,
+    size: Annotated[Size | None, Field(description="회사 규모")] = None,
+    region: Annotated[str | None, Field(description="근무 지역. 예: 서울")] = None,
+    memo: Annotated[str | None, Field(description="면접 질문, 느낀 점 등")] = None,
+    new_entry: Annotated[bool, Field(description="같은 회사·직무에 다시 지원해서 별도 기록으로 남길 때만 True")] = False,
+) -> dict[str, Any]:
+    """지원한 회사를 추가하거나, 이미 저장한 지원의 결과를 수정한다.
+
+    같은 회사와 직무가 이미 있으면 가장 최근 기록을 고친다. 업종, 규모, 지역은 비슷한 회사 추천에 쓰이니
+    아는 만큼 채운다.
+    """
+    given = {
+        "job": job, "stage": stage, "applied_date": applied_date.isoformat() if applied_date else None,
+        "industry": industry, "size": size, "region": region, "memo": memo,
+    }
+    given = {k: v for k, v in given.items() if v is not None}
+
+    with LOCK:
+        applications = load(APPLICATIONS_FILE, [])
+        same_company = [a for a in applications if m.normalize_company(a["company"]) == m.normalize_company(company)]
+        matches = [a for a in same_company if m.normalize(a["job"]) == m.normalize(job)] if job else same_company
+        if not job and len({m.normalize(a["job"]) for a in matches}) > 1:
+            jobs = ", ".join(a["job"] for a in matches)
+            raise ToolError(f"{company}에 지원한 직무가 여러 개예요. 어떤 직무인지 job을 알려 주세요: {jobs}")
+
+        if matches and not new_entry:
+            entry, action = matches[-1], "수정"
+            entry.update(given)
+        else:
+            if not job:
+                raise ToolError("새 지원을 추가하려면 지원한 직무(job)가 필요해요.")
+            entry, action = {"company": company, "stage": m.PENDING, **given}, "추가"
+            known = find_company(company)
+            if known:
+                for field in ("industry", "size", "region"):
+                    entry.setdefault(field, known[field])
+            applications.append(entry)
+        save(APPLICATIONS_FILE, applications)
+    missing = [label for field, label in (("industry", "업종"), ("size", "규모"), ("region", "지역")) if not entry.get(field)]
+    return {"action": action, "application": entry, "missing_for_recommendation": missing}
+
+
+@mcp.tool(title="지원 현황 보기", annotations=READ)
+def list_applications(
+    stage: Annotated[Stage | None, Field(description="이 단계인 지원만 보기")] = None,
+) -> dict[str, Any]:
+    """지금까지 지원한 회사와 단계별 개수를 보여준다."""
+    applications = load(APPLICATIONS_FILE, [])
+    counts = {s: n for s in m.STAGES if (n := sum(a["stage"] == s for a in applications))}
+    shown = [a for a in applications if stage is None or a["stage"] == stage]
+    return {"total": len(applications), "by_stage": counts, "applications": shown}
+
+
+def add_job_info(application: dict, companies: list[dict]) -> dict:
+    """지원 기록에 직무 분야와 요구 수준을 붙인다. 회사 데이터에 없으면 직무 분야만 추정한다."""
+    info = dict(application)
+    key = m.normalize_company(application["company"])
+    for company in companies:
+        for position in company["positions"]:
+            if m.overlaps(application["job"], position["job"]):
+                info.setdefault("job_group", position["job_group"])
+                if m.normalize_company(company["name"]) == key:
+                    info["level"] = position["level"]
+    return info
+
+
+# ---------- 추천과 분석 ----------
+@mcp.tool(title="회사 추천", annotations=READ)
+def recommend_companies(
+    job: Annotated[str | None, Field(description="이 직무만 추천. 비우면 저장된 희망 직무를 사용")] = None,
+    region: Annotated[str | None, Field(description="이 지역만 추천. 비우면 지역은 순서에만 반영")] = None,
+    limit: Annotated[int, Field(ge=1, le=20, description="그룹마다 보여줄 최대 개수")] = 5,
+) -> dict[str, Any]:
+    """저장된 스펙으로 갈 만한 회사를 '조금만 올리면 가능', '지금 지원해볼 만함', '하향지원'으로 나눠 추천한다.
+
+    그룹은 스펙으로만 정하고, 지원 이력과 희망 지역은 그룹 안의 순서에만 반영한다. 이미 지원한 회사는 뺀다.
+    결과를 전할 때는 왜 추천하는지와 무엇을 채우면 되는지를 함께 설명한다.
+    """
+    profile = load_profile()
+    data = load_companies()
+    companies = data["companies"]
+    applications = [add_job_info(a, companies) for a in load(APPLICATIONS_FILE, [])]
+    applied = {m.normalize_company(a["company"]) for a in applications}
+
+    notes = []
+    wanted = [job] if job else profile.get("desired_jobs") or []
+    every = [(c, p) for c in companies for p in c["positions"]]
+    pool = [(c, p) for c, p in every if any(m.overlaps(w, p["job"]) or m.overlaps(w, p["job_group"]) for w in wanted)]
+    if wanted and not pool:
+        jobs = ", ".join(dict.fromkeys(p["job"] for _, p in every))
+        if job:
+            raise ToolError(f"'{job}' 직무 데이터가 없어요. 있는 직무: {jobs}")
+        notes.append(f"희망 직무({', '.join(wanted)})와 맞는 데이터가 없어 전체 직무에서 추천함. 있는 직무: {jobs}")
+    if not wanted:
+        notes.append("희망 직무가 없어 전체 직무에서 추천함")
+    pool = pool or every
+    if region:
+        pool = [(c, p) for c, p in pool if m.overlaps(region, c["region"])]
+    if profile.get("status") in ("재학", "휴학"):
+        notes.append("학력은 취득 예정 학위로 비교했으니 졸업 시기 조건은 따로 확인해야 함")
+
+    groups: dict[str, list] = {g: [] for g in (m.STRETCH, m.FIT, m.SAFE, m.UNKNOWN, m.FAR)}
+    excluded = set()
+    for company, position in pool:
+        if m.normalize_company(company["name"]) in applied:
+            excluded.add(company["name"])
+            continue
+        result = m.evaluate(profile, position)
+        boost, reason = max((m.history_boost(a, company, position) for a in applications),
+                            key=lambda x: x[0], default=(0.0, None))
+        in_region = any(m.overlaps(r, company["region"]) for r in profile.get("desired_regions") or [])
+        item = {
+            "company": company["name"], "job": position["job"], "industry": company["industry"],
+            "size": company["size"], "region": company["region"],
+            "to_improve": [c for c in result["required"] if c["status"] == m.LACK],
+            "need_info": [c["need"] for c in result["required"] if c["status"] == m.BLANK],
+            "preferred_met": result["preferred_met"],
+            "preferred_missing": [c["need"] for c in result["preferred"] if c["status"] != m.MET],
+        }
+        if reason and boost > 0:
+            item["similar_to_history"] = reason
+        if in_region:
+            item["in_desired_region"] = True
+        order = (-(boost + 0.2 * in_region), len(item["to_improve"]), -result["preferred_ratio"])
+        groups[result["category"]].append((order, item))
+
+    for items in groups.values():
+        items.sort(key=lambda x: x[0])
+    return {
+        "recommendations": {g: [i for _, i in groups[g][:limit]] for g in (m.STRETCH, m.FIT, m.SAFE)},
+        "counts": {g: len(items) for g, items in groups.items()},
+        "on_hold": {
+            m.UNKNOWN: [{k: i[k] for k in ("company", "job", "need_info")} for _, i in groups[m.UNKNOWN][:limit]],
+            m.FAR: [{"company": i["company"], "job": i["job"], "lacking": [c["need"] for c in i["to_improve"]]}
+                    for _, i in groups[m.FAR][:limit]],
+        },
+        "excluded_already_applied": sorted(excluded),
+        "not_entered": blank_fields(profile),
+        "notes": notes,
+        "data_notice": data["notice"],
+    }
+
+
+@mcp.tool(title="회사 정보 보기", annotations=READ)
+def get_company_info(
+    company: Annotated[str, Field(min_length=1, description="회사 이름")],
+    job: Annotated[str | None, Field(description="이 직무만 보기")] = None,
+) -> dict[str, Any]:
+    """회사 개요와 직무별 필수·우대 스펙, 합격자 사례를 보여준다."""
+    info, positions = pick_positions(company, job)
+    return {
+        **{k: info[k] for k in ("name", "industry", "size", "region", "intro")},
+        "positions": [{
+            "job": p["job"], "level": f"{p['level']}/5",
+            "required": [m.describe(r) for r in p["required"]],
+            "preferred": [m.describe(r) for r in p["preferred"]],
+            "accepted_examples": p["accepted"],
+        } for p in positions],
+        "data_notice": load_companies()["notice"],
+    }
+
+
+@mcp.tool(title="목표 회사와 내 스펙 비교", annotations=READ)
+def analyze_gap(
+    company: Annotated[str, Field(min_length=1, description="목표 회사 이름")],
+    job: Annotated[str | None, Field(description="목표 직무. 비우면 그 회사의 모든 직무")] = None,
+) -> dict[str, Any]:
+    """목표 회사 기준으로 내 스펙에서 충족한 것과 부족한 것을 항목별로 비교한다.
+
+    부족한 항목의 short_term이 true면 비교적 단기간에 채울 수 있다는 뜻이다. 이걸로 준비 순서를 제안한다.
+    """
+    profile = load_profile()
+    info, positions = pick_positions(company, job)
+    analysis = []
+    for position in positions:
+        result = m.evaluate(profile, position)
+        analysis.append({
+            "job": position["job"], "category": result["category"],
+            "required": result["required"], "preferred": result["preferred"],
+            "preferred_met": result["preferred_met"], "accepted_examples": position["accepted"],
+        })
+    return {"company": info["name"], "analysis": analysis, "data_notice": load_companies()["notice"]}
+
+
+if __name__ == "__main__":
+    mcp.run()
