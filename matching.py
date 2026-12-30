@@ -54,6 +54,13 @@ ALIASES = {
 }
 
 
+# 직무 이름 대신 넓은 말로 말했을 때 찾아볼 직무 분야
+JOB_GROUP_HINTS = {
+    "it": ("개발", "데이터"), "정보통신": ("개발", "데이터"), "전산": ("개발", "데이터"),
+    "소프트웨어": ("개발",), "프로그래": ("개발",), "코딩": ("개발",), "인공지능": ("데이터",),
+}
+
+
 def normalize(text: str) -> str:
     """띄어쓰기, 대소문자, 흔한 줄임말 차이를 없앤다."""
     key = re.sub(r"\s+", "", text).lower()
@@ -70,6 +77,15 @@ def overlaps(a: str | None, b: str | None) -> bool:
         return False
     a, b = normalize(a), normalize(b)
     return a in b or b in a
+
+
+def resolve_jobs(wanted: str, positions: list[dict]) -> set[str]:
+    """희망 직무에 맞는 직무 이름을 고른다. 이름이 바로 맞는 게 없을 때만 직무 분야로 넓힌다."""
+    direct = {p["job"] for p in positions if overlaps(wanted, p["job"])}
+    if direct:
+        return direct
+    groups = {g for word, names in JOB_GROUP_HINTS.items() if word in normalize(wanted) for g in names}
+    return {p["job"] for p in positions if p["job_group"] in groups or overlaps(wanted, p["job_group"])}
 
 
 def language_rank(test: str, value: Any) -> float:

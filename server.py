@@ -102,13 +102,15 @@ def find_company(name: str) -> dict | None:
 
 
 def pick_positions(name: str, job: str | None) -> tuple[dict, list[dict]]:
+    companies = load_companies()["companies"]
     company = find_company(name)
     if company is None:
-        names = ", ".join(c["name"] for c in load_companies()["companies"])
+        names = ", ".join(c["name"] for c in companies)
         raise ToolError(f"'{name}'의 데이터가 없어요. 내용을 지어내지 말고 없다고 알려주세요. 조회 가능한 회사: {names}")
     positions = company["positions"]
     if job:
-        positions = [p for p in positions if m.overlaps(job, p["job"]) or m.overlaps(job, p["job_group"])]
+        wanted = m.resolve_jobs(job, [p for c in companies for p in c["positions"]])
+        positions = [p for p in positions if p["job"] in wanted]
         if not positions:
             jobs = ", ".join(p["job"] for p in company["positions"])
             raise ToolError(f"{company['name']}에는 '{job}' 직무 데이터가 없어요. 있는 직무: {jobs}")
@@ -287,6 +289,7 @@ def recommend_companies(
 
     그룹은 스펙으로만 정하고, 지원 이력과 희망 지역은 그룹 안의 순서에만 반영한다. 이미 지원한 회사는 뺀다.
     결과를 전할 때는 왜 추천하는지와 무엇을 채우면 되는지를 함께 설명한다.
+    lacking, to_improve, preferred_missing은 확인된 부족이고 need_info, preferred_need_info는 아직 모르는 것이다.
     """
     profile = load_profile()
     data = load_companies()
@@ -297,7 +300,8 @@ def recommend_companies(
     notes = []
     wanted = [job] if job else profile.get("desired_jobs") or []
     every = [(c, p) for c in companies for p in c["positions"]]
-    pool = [(c, p) for c, p in every if any(m.overlaps(w, p["job"]) or m.overlaps(w, p["job_group"]) for w in wanted)]
+    wanted_jobs = {name for w in wanted for name in m.resolve_jobs(w, [p for _, p in every])}
+    pool = [(c, p) for c, p in every if p["job"] in wanted_jobs]
     if wanted and not pool:
         jobs = ", ".join(dict.fromkeys(p["job"] for _, p in every))
         if job:
@@ -327,7 +331,8 @@ def recommend_companies(
             "to_improve": [c for c in result["required"] if c["status"] == m.LACK],
             "need_info": [c["need"] for c in result["required"] if c["status"] == m.BLANK],
             "preferred_met": result["preferred_met"],
-            "preferred_missing": [c["need"] for c in result["preferred"] if c["status"] != m.MET],
+            "preferred_missing": [c["need"] for c in result["preferred"] if c["status"] == m.LACK],
+            "preferred_need_info": [c["need"] for c in result["preferred"] if c["status"] == m.BLANK],
         }
         if reason and boost > 0:
             item["similar_to_history"] = reason
@@ -342,9 +347,9 @@ def recommend_companies(
         "recommendations": {g: [i for _, i in groups[g][:limit]] for g in (m.STRETCH, m.FIT, m.SAFE)},
         "counts": {g: len(items) for g, items in groups.items()},
         "on_hold": {
-            m.UNKNOWN: [{k: i[k] for k in ("company", "job", "need_info")} for _, i in groups[m.UNKNOWN][:limit]],
-            m.FAR: [{"company": i["company"], "job": i["job"], "lacking": [c["need"] for c in i["to_improve"]]}
-                    for _, i in groups[m.FAR][:limit]],
+            g: [{"company": i["company"], "job": i["job"], "lacking": [c["need"] for c in i["to_improve"]],
+                 "need_info": i["need_info"]} for _, i in groups[g][:limit]]
+            for g in (m.UNKNOWN, m.FAR)
         },
         "excluded_already_applied": sorted(excluded),
         "not_entered": blank_fields(profile),
@@ -414,6 +419,7 @@ def search_real_jobs(
 
     qualification(지원자격)과 preferred(우대사항)는 공고 원문이다. 저장된 스펙과 직접 비교해서 충족, 부족,
     아직 모르는 것으로 나눠 설명한다. 원문에 없는 조건을 지어내지 않는다.
+    truncated가 true인 공고는 글이 잘린 것이니, 맞다 아니다를 판단하기 전에 get_real_job으로 전체를 본다.
     """
     profile = load(PROFILE_FILE, {})
     notes = []
@@ -440,6 +446,8 @@ def search_real_jobs(
         found = jobs_api.search(fields, regions, degree, career, keyword, page, limit)
     except jobs_api.JobsApiError as e:
         raise ToolError(str(e))
+    if cut := [str(j["id"]) for j in found["jobs"] if j.get("truncated")]:
+        notes.append(f"글이 길어 잘린 공고: {', '.join(cut)}. 뽑는 분야가 여럿이면 희망 직무의 조건이 잘린 뒤쪽에 있을 수 있음")
     return {
         "searched": {"field": fields, "region": regions, "degree": degree, "career": career, "keyword": keyword, "page": page},
         **found, "profile": profile, "notes": notes, "data_notice": REAL_NOTICE,

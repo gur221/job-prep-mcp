@@ -25,6 +25,7 @@ ENV_FILE = Path(__file__).parent / ".env"
 KEY_NAME = "DATA_GO_KR_KEY"
 TIMEOUT = 15
 PREVIEW = 700  # 목록에서 지원자격 같은 긴 글을 이 길이까지만 보여준다
+CUT_MARK = " …(뒤에 더 있음)"
 
 # 이 라이브러리들은 요청 주소를 로그에 남기는데, 주소에 인증키가 들어 있어서 끈다
 for name in ("httpx2", "httpcore2"):
@@ -124,11 +125,11 @@ def days_left(deadline: str | None) -> int | None:
 
 
 def shorten(text: str | None, length: int | None) -> str | None:
-    text = (text or "").strip()
+    text = (text or "").replace("\r\n", "\n").strip()
     if text in (".", "-"):  # 내용이 없을 때 점만 찍어 둔 공고가 있다
         return None
     if length and len(text) > length:
-        return text[:length] + " …(뒤에 더 있음)"
+        return text[:length] + CUT_MARK
     return text or None
 
 
@@ -152,6 +153,8 @@ def summarize(raw: dict, length: int | None = PREVIEW) -> dict:
         "preferred": shorten(join_preferred(raw), length),
         "url": url if url.startswith("http") else PAGE_URL.format(raw.get("recrutPblntSn")),
     }
+    if any((item[k] or "").endswith(CUT_MARK) for k in ("qualification", "preferred")):
+        item["truncated"] = True
     return {k: v for k, v in item.items() if v is not None}
 
 
